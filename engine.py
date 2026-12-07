@@ -1,0 +1,273 @@
+"""Race rules taken from HorseCore, without the mutable odds table or the idle gaps."""
+
+import json
+import random
+import threading
+import time
+from pathlib import Path
+
+# Same cells, same order as HorseCore.horscode.
+CODES = (
+    "1-6", "1-5", "1-4", "1-3", "1-2",
+    "2-6", "2-5", "2-4", "2-3",
+    "3-6", "3-5", "3-4",
+    "4-6", "4-5",
+    "5-6",
+)
+
+# Odds paired with how many tickets out of 1000 land on them.
+# This is the same split as HorseCore.shot, written as a table.
+TICKETS = (
+    (3, 290),
+    (4, 220),
+    (5, 169),
+    (8, 112),
+    (10, 86),
+    (20, 42),
+    (30, 28),
+    (60, 13),
+    (80, 12),
+    (100, 9),
+    (125, 7),
+    (175, 5),
+    (250, 4),
+    (500, 2),
+    (1000, 1),
+)
+
+ODDS = tuple(odds for odds, _count in TICKETS)
+assert sum(count for _odds, count in TICKETS) == 1000
+assert len(ODDS) == len(CODES) == 15
+assert len(set(ODDS)) == 15
+
+# Frames in the shipped race films. Playback is 130ms a frame.
+FILM_FRAMES = {
+    "1-2": 201, "1-3": 198, "1-4": 201, "1-5": 199, "1-6": 200,
+    "2-3": 196, "2-4": 200, "2-5": 196, "2-6": 202,
+    "3-4": 202, "3-5": 201, "3-6": 204,
+    "4-5": 197, "4-6": 200, "5-6": 198,
+}
+FRAME_MS = 130
+BET_SECONDS = 40
+RESULT_SECONDS = 8
+STAKE_CHOICES = (1, 5, 10, 50)
+CELL_CAP = 1000
+SEAT_COUNT = 6
+START_MEDALS = 1000
+RECENT_FILE = Path(__file__).resolve().parent / "data" / "recent.json"
+
+
+def load_recent():
+    try:
+        rows = json.loads(RECENT_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    kept = []
+    for row in rows[:10]:
+        if not isinstance(row, dict):
+            continue
+        kept.append({
+            "code": str(row.get("code", "")),
+            "odds": row.get("odds", 0),
+            "bet": row.get("bet", 0),
+            "won": row.get("won", 0),
+        })
+    return kept
+
+
+def save_recent(rows):
+    RECENT_FILE.parent.mkdir(exist_ok=True)
+    RECENT_FILE.write_text(json.dumps(rows), encoding="utf-8")
+
+
+def draw_odds():
+    """Pick the winning odds. Low odds come up more often."""
+    ticket = random.randrange(1000)
+    covered = 0
+    for odds, count in TICKETS:
+        covered += count
+        if ticket < covered:
+            return odds
+    return TICKETS[-1][0]
+
+
+def fresh_board():
+    """Place each odds on one cell. The master list is never rewritten."""
+    board = list(ODDS)
+    random.shuffle(board)
+    return board
+
+
+class Table:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seats = [
+            {"id": seat, "medals": START_MEDALS, "bets": {}}
+            for seat in range(1, SEAT_COUNT + 1)
+        ]
+        self.round_no = 0
+        self.phase = "bet"
+        self.board = []
+        self.winner = None
+        self.lines = []
+        self.recent = load_recent()
+        self.bet_ends = 0.0
+        self.race_ends = 0.0
+        self.result_ends = 0.0
+        self._open_round()
+
+    def _open_round(self):
+        self.round_no += 1
+        self.phase = "bet"
+        self.board = fresh_board()
+        self.winner = None
+        self.lines = []
+        self.bet_ends = time.monotonic() + BET_SECONDS
+        for seat in self.seats:
+            seat["bets"] = {}
+
+    def tick(self):
+        now = time.monotonic()
+        if self.phase == "bet" and now >= self.bet_ends:
+            self._close()
+        elif self.phase == "race" and now >= self.race_ends:
+            self._finish()
+        elif self.phase == "result" and now >= self.result_ends:
+            self._open_round()
+
+    def _close(self):
+        rolled = draw_odds()
+        index = self.board.index(rolled)
+        code = CODES[index]
+        self.winner = {"index": index, "code": code, "odds": rolled}
+        self.phase = "race"
+        self.race_ends = time.monotonic() + FILM_FRAMES[code] * FRAME_MS / 1000
+
+    def _finish(self):
+        code = self.winner["code"]
+        odds = self.winner["odds"]
+        lines = []
+        for seat in self.seats:
+            staked = sum(seat["bets"].values())
+            won = seat["bets"].get(code, 0) * odds
+            seat["medals"] += won
+            lines.append({
+                "id": seat["id"],
+                "staked": staked,
+                "won": won,
+                "net": won - staked,
+            })
+        self.lines = lines
+        player = next(row for row in lines if row["id"] == 1)
+        self.recent.insert(0, {
+            "code": code,
+            "odds": odds,
+            "bet": player["staked"],
+            "won": player["won"],
+        })
+        del self.recent[10:]
+        save_recent(self.recent)
+        self.phase = "result"
+        self.result_ends = time.monotonic() + RESULT_SECONDS
+
+    def close_now(self):
+        with self.lock:
+            self.tick()
+            if self.phase != "bet":
+                return "Betting is closed"
+            self._close()
+            return ""
+
+    def next_round(self):
+        with self.lock:
+            self.tick()
+            if self.phase != "result":
+                return "This race is still on"
+            self._open_round()
+            return ""
+
+    def bet(self, seat_id, code, amount):
+        with self.lock:
+            self.tick()
+            if self.phase != "bet":
+                return "Betting is closed"
+            if code not in CODES or type(amount) is not int or not 1 <= amount <= CELL_CAP or not 1 <= seat_id <= SEAT_COUNT:
+                return "That bet is not allowed"
+            seat = self.seats[seat_id - 1]
+            have = seat["bets"].get(code, 0)
+            if have >= CELL_CAP:
+                return "1000 coins max on one cell"
+            cost = min(amount, CELL_CAP - have, seat["medals"])
+            if cost <= 0:
+                return "Not enough coins"
+            seat["medals"] -= cost
+            seat["bets"][code] = have + cost
+            return ""
+
+    def refund(self, seat_id):
+        with self.lock:
+            self.tick()
+            if self.phase != "bet" or not 1 <= seat_id <= SEAT_COUNT:
+                return "Betting is closed"
+            seat = self.seats[seat_id - 1]
+            seat["medals"] += sum(seat["bets"].values())
+            seat["bets"] = {}
+            return ""
+
+    def refill(self, seat_id):
+        with self.lock:
+            self.tick()
+            if not 1 <= seat_id <= SEAT_COUNT:
+                return "Can't claim now"
+            seat = self.seats[seat_id - 1]
+            if seat["medals"] != 0 or self.phase != "bet":
+                return "Can't claim now"
+            seat["medals"] += 500
+            return ""
+
+    def set_medals(self, seat_id, amount):
+        with self.lock:
+            if 1 <= seat_id <= SEAT_COUNT:
+                self.seats[seat_id - 1]["medals"] = max(0, int(amount))
+
+    def medals(self, seat_id):
+        with self.lock:
+            self.tick()
+            if not 1 <= seat_id <= SEAT_COUNT:
+                return 0
+            return self.seats[seat_id - 1]["medals"]
+
+    def state(self):
+        with self.lock:
+            return self._state()
+
+    def _state(self):
+        self.tick()
+        now = time.monotonic()
+        if self.phase == "bet":
+            remain = max(0, self.bet_ends - now)
+        elif self.phase == "race":
+            remain = max(0, self.race_ends - now)
+        else:
+            remain = max(0, self.result_ends - now)
+        payload = {
+            "phase": self.phase,
+            "round": self.round_no,
+            "remain": round(remain, 2),
+            "board": [
+                {"code": code, "odds": odds}
+                for code, odds in zip(CODES, self.board)
+            ],
+            "recent": list(self.recent),
+            "seats": [
+                {"id": seat["id"], "medals": seat["medals"], "bets": dict(seat["bets"])}
+                for seat in self.seats
+            ],
+        }
+        if self.winner is not None:
+            payload["winner"] = self.winner
+        if self.phase == "result":
+            payload["lines"] = self.lines
+        return payload

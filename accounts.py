@@ -1,0 +1,904 @@
+"""Local names and passwords. The race table does not use this."""
+
+import datetime
+import hashlib
+import json
+import secrets
+import threading
+import time
+from pathlib import Path
+
+import mail
+import pay
+
+DATA = Path(__file__).resolve().parent / "data" / "users.json"
+ORDERS = Path(__file__).resolve().parent / "data" / "orders.json"
+PAYOUTS = Path(__file__).resolve().parent / "data" / "payouts.json"
+START_COINS = 500
+CHECKIN_COINS = 100
+INVITE_COINS = 200
+
+_lock = threading.Lock()
+_sessions = {}
+_active_key = ""
+_wallet_ready = False
+_saved_coins = None
+
+
+def _load():
+    if not DATA.exists():
+        return {}
+    return json.loads(DATA.read_text(encoding="utf-8"))
+
+
+def _save(users):
+    DATA.parent.mkdir(exist_ok=True)
+    DATA.write_text(json.dumps(users), encoding="utf-8")
+
+
+def _hash(password, salt):
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 120_000)
+    return digest.hex()
+
+
+def _issue(name):
+    token = secrets.token_hex(16)
+    _sessions[token] = name
+    return token
+
+
+def _check_name(name):
+    if not 3 <= len(name) <= 16 or not name.isalnum():
+        return "Use 3 to 16 letters or numbers"
+    return ""
+
+
+def _check_password(password):
+    if not 4 <= len(password) <= 32:
+        return "Use 4 to 32 characters"
+    return ""
+
+
+def register(name, password, invite=""):
+    name = str(name or "").strip()
+    password = str(password or "")
+    invite = str(invite or "").strip()
+    message = _check_name(name) or _check_password(password)
+    if message:
+        return message, "", ""
+    with _lock:
+        users = _load()
+        key = name.lower()
+        if key in users:
+            return "That name is taken", "", ""
+        host = users.get(invite.lower()) if invite else None
+        if invite and (host is None or invite.lower() == key or host.get("bot")):
+            return "That invite code is wrong", "", ""
+        salt = secrets.token_hex(16)
+        users[key] = {
+            "name": name,
+            "salt": salt,
+            "hash": _hash(password, salt),
+            "nickname": "",
+            "avatar": 1,
+            "email": "",
+            "coins": START_COINS,
+            "stake": 1,
+            "checkin": "",
+            "created": int(time.time()),
+        }
+        if host is not None:
+            _ready(host)
+            host["coins"] = int(host.get("coins", 0)) + INVITE_COINS
+            users[key]["invitedBy"] = host["name"]
+            _add_invite(users[key]["name"], host["name"])
+        _save(users)
+        token = _issue(users[key]["name"])
+        return "", token, users[key]["name"]
+
+
+def login(name, password):
+    name = str(name or "").strip()
+    password = str(password or "")
+    with _lock:
+        user = _load().get(name.lower())
+        if user is None or user.get("bot") or _hash(password, user["salt"]) != user["hash"]:
+            return "Name or password is wrong", "", ""
+        if user.get("blocked"):
+            return "This account is blocked", "", ""
+        token = _issue(user["name"])
+        return "", token, user["name"]
+
+
+def logout(token):
+    with _lock:
+        _sessions.pop(str(token or ""), None)
+
+
+def who(token):
+    with _lock:
+        return _sessions.get(str(token or ""), "")
+
+
+def _key_for(token):
+    name = _sessions.get(str(token or ""), "")
+    return name.lower() if name else ""
+
+
+def _ready(user):
+    user.setdefault("nickname", "")
+    user.setdefault("avatar", 1)
+    user.setdefault("email", "")
+    user.setdefault("coins", 1000)
+    user.setdefault("stake", 1)
+    user.setdefault("checkin", "")
+    return user
+
+
+def _public(user):
+    nick = user.get("nickname") or ""
+    return {
+        "name": user["name"],
+        "nickname": nick,
+        "avatar": int(user.get("avatar") or 1),
+        "email": user.get("email") or "",
+        "coins": user.get("coins", 1000),
+        "stake": user.get("stake", 1),
+        "display": nick or user["name"],
+        "code": user["name"],
+        "checked": user.get("checkin") == _today(),
+        "tron": user.get("tron") or "",
+    }
+
+
+def activate(token):
+    """This login owns the coins on the table."""
+    global _active_key, _wallet_ready, _saved_coins
+    with _lock:
+        key = _key_for(token)
+        if not key:
+            return None
+        users = _load()
+        user = users.get(key)
+        if user is None:
+            return None
+        _ready(user)
+        _save(users)
+        if key != _active_key:
+            _active_key = key
+            _wallet_ready = False
+            _saved_coins = None
+        return _public(user)
+
+
+def has_active():
+    with _lock:
+        return bool(_active_key)
+
+
+def active_name():
+    with _lock:
+        return _active_key
+
+
+def wallet_ready():
+    with _lock:
+        return _wallet_ready
+
+
+def active_coins():
+    with _lock:
+        if not _active_key:
+            return 0
+        user = _load().get(_active_key)
+        if user is None:
+            return 0
+        return int(_ready(user).get("coins", 1000))
+
+
+def mark_wallet_ready():
+    global _wallet_ready
+    with _lock:
+        _wallet_ready = True
+
+
+def save_active_coins(coins):
+    global _saved_coins
+    coins = int(coins)
+    with _lock:
+        if not _active_key or coins == _saved_coins:
+            return
+        users = _load()
+        user = users.get(_active_key)
+        if user is None:
+            return
+        _ready(user)
+        user["coins"] = coins
+        _save(users)
+        _saved_coins = coins
+
+
+def clear_active():
+    global _active_key, _wallet_ready, _saved_coins
+    with _lock:
+        _active_key = ""
+        _wallet_ready = False
+        _saved_coins = None
+
+
+def profile(token):
+    with _lock:
+        key = _key_for(token)
+        if not key:
+            return None
+        user = _load().get(key)
+        if user is None:
+            return None
+        return _public(_ready(user))
+
+
+def _active_user(token):
+    key = _key_for(token)
+    if not key or key != _active_key:
+        return None, None, "Log in again"
+    users = _load()
+    user = users.get(key)
+    if user is None:
+        return None, None, "Log in again"
+    return users, _ready(user), ""
+
+
+def _today():
+    return datetime.date.today().isoformat()
+
+
+def checkin(token, live=None):
+    global _saved_coins
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None
+        if user.get("checkin") == _today():
+            return "Already checked in today", None
+        base = int(user.get("coins", 0)) if live is None else int(live)
+        user["checkin"] = _today()
+        user["coins"] = base + CHECKIN_COINS
+        _add_checkin(user["name"], user["checkin"])
+        _save(users)
+        _saved_coins = user["coins"]
+        return "", _public(user)
+
+
+def set_nickname(token, nickname, avatar=1):
+    nickname = str(nickname or "").strip()
+    if not 1 <= len(nickname) <= 16 or any(ch.isspace() for ch in nickname):
+        return "Use 1 to 16 characters", None
+    try:
+        avatar = int(avatar)
+    except (TypeError, ValueError):
+        avatar = 0
+    if not 1 <= avatar <= 20:
+        return "Pick an avatar", None
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None
+        user["nickname"] = nickname
+        user["avatar"] = avatar
+        _save(users)
+        return "", _public(user)
+
+
+def _email_ok(email):
+    email = str(email or "").strip()
+    if not 5 <= len(email) <= 80 or email.count("@") != 1 or "." not in email.split("@", 1)[1]:
+        return ""
+    return email
+
+
+def send_email_code(token, email):
+    email = _email_ok(email)
+    if not email:
+        return "Enter a real email", None, ""
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None, ""
+        if (user.get("email") or "").lower() == email.lower():
+            return "This email is already bound", None, ""
+        for other in users.values():
+            if other is not user and (other.get("email") or "").lower() == email.lower():
+                return "That email is already used", None, ""
+        sent = float(user.get("email_sent") or 0)
+        if time.time() - sent < 60 and user.get("email_pending"):
+            return "Wait a minute before sending again", None, ""
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        try:
+            mode = mail.send_code(email, code, user.get("nickname") or user["name"])
+        except Exception:
+            return "Could not send the email", None, ""
+        user["email_pending"] = email
+        user["email_code"] = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        user["email_expires"] = time.time() + 600
+        user["email_sent"] = time.time()
+        _save(users)
+        return "", _public(user), code if mode == "outbox" else ""
+
+
+def confirm_email(token, code):
+    code = str(code or "").strip()
+    if len(code) != 6 or not code.isdigit():
+        return "That code is wrong", None
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None
+        pending = user.get("email_pending") or ""
+        if not pending or not user.get("email_code"):
+            return "Send a code first", None
+        if time.time() > float(user.get("email_expires") or 0):
+            return "That code expired", None
+        if digest != user.get("email_code"):
+            return "That code is wrong", None
+        for other in users.values():
+            if other is not user and (other.get("email") or "").lower() == pending.lower():
+                return "That email is already used", None
+        user["email"] = pending
+        user.pop("email_pending", None)
+        user.pop("email_code", None)
+        user.pop("email_expires", None)
+        _save(users)
+        return "", _public(user)
+
+
+def _new_password():
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(8))
+
+
+def recover(email):
+    email = _email_ok(email)
+    if not email:
+        return "Enter a real email", None
+    with _lock:
+        users = _load()
+        user = None
+        for item in users.values():
+            if (item.get("email") or "").lower() == email.lower():
+                user = item
+                break
+        if user is None:
+            return "That email is not bound", None
+        if time.time() - float(user.get("recover_sent") or 0) < 60:
+            return "Wait a minute before sending again", None
+        password = _new_password()
+        try:
+            mode = mail.send_recover(email, user.get("nickname") or user["name"], user["name"], password)
+        except Exception:
+            return "Could not send the email", None
+        salt = secrets.token_hex(16)
+        user["salt"] = salt
+        user["hash"] = _hash(password, salt)
+        user["recover_sent"] = time.time()
+        _save(users)
+        if mode == "outbox":
+            return "", {"name": user["name"], "password": password}
+        return "", None
+
+
+def set_stake(token, stake):
+    if type(stake) is not int or not 1 <= stake <= 1000:
+        return "Bet 1 to 1000 coins", None
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None
+        user["stake"] = stake
+        _save(users)
+        return "", _public(user)
+
+
+def cash(token, action, amount, live=None):
+    if action == "deposit":
+        return "Pick a pay method", None
+    if action == "withdraw":
+        return "Enter a Tron address", None
+    return "That action is not allowed", None
+
+
+def _payouts():
+    if not PAYOUTS.exists():
+        return {}
+    return json.loads(PAYOUTS.read_text(encoding="utf-8"))
+
+
+def _save_payouts(rows):
+    PAYOUTS.parent.mkdir(exist_ok=True)
+    PAYOUTS.write_text(json.dumps(rows), encoding="utf-8")
+
+
+def withdraw(token, amount, address, save, live=None):
+    global _saved_coins
+    try:
+        amount = int(amount)
+    except (TypeError, ValueError):
+        amount = 0
+    address = str(address or "").strip()
+    if amount <= pay.MIN_WITHDRAW:
+        return "More than 10000 coins", None, ""
+    if not pay.tron_ok(address):
+        return "Enter a Tron address", None, ""
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None, ""
+        base = user.get("coins", 0) if live is None else int(live)
+        if base < amount:
+            return "Not enough coins", None, ""
+        user["coins"] = base - amount
+        if save:
+            user["tron"] = address
+        rows = _payouts()
+        rows[f"PO{int(time.time())}{secrets.token_hex(3)}"] = {
+            "user": user["name"],
+            "coins": amount,
+            "usdt": pay.usdt_text(amount),
+            "address": address,
+            "status": "pending",
+            "created": int(time.time()),
+        }
+        _save(users)
+        _save_payouts(rows)
+        _saved_coins = user["coins"]
+        return "", _public(user), pay.usdt_text(amount)
+
+
+def _orders():
+    if not ORDERS.exists():
+        return {}
+    return json.loads(ORDERS.read_text(encoding="utf-8"))
+
+
+def _save_orders(orders):
+    ORDERS.parent.mkdir(exist_ok=True)
+    ORDERS.write_text(json.dumps(orders), encoding="utf-8")
+
+
+def start_deposit(token, yuan, channel):
+    try:
+        yuan = int(yuan)
+    except (TypeError, ValueError):
+        yuan = 0
+    channel = str(channel or "")
+    if yuan not in pay.YUAN_PACKS:
+        return "Pick an amount", None, {}
+    if channel not in pay.CHANNELS:
+        return "Pick a pay method", None, {}
+    coins = pay.coins_for(yuan)
+    with _lock:
+        users, user, message = _active_user(token)
+        if message:
+            return message, None, {}
+        name = user["name"]
+    order_no = f"HR{int(time.time())}{secrets.token_hex(3)}"
+    extra = {"yuan": yuan, "coins": coins, "channel": channel}
+    if channel == "usdt":
+        address = pay.usdt_address()
+        if not address:
+            return "USDT address is not configured", None, {}
+        extra.update({"address": address, "network": "TRON", "asset": "USDT"})
+    else:
+        if not pay.card_configured():
+            return "Card payment is not configured", None, {}
+        try:
+            pay_url, serial = pay.create_card(order_no, yuan * 100, name, f"充值{coins}金币", pay.CHANNELS[channel])
+        except Exception:
+            return "Could not start payment", None, {}
+        extra.update({"payUrl": pay_url, "serial": serial})
+    with _lock:
+        orders = _orders()
+        orders[order_no] = {
+            "user": name,
+            "yuan": yuan,
+            "coins": coins,
+            "channel": channel,
+            "status": "pending",
+            "address": extra.get("address") or "",
+            "created": int(time.time()),
+        }
+        _save_orders(orders)
+    return "", None, extra
+
+
+def fulfill_order(order_no, active_name=""):
+    global _saved_coins
+    order_no = str(order_no or "")
+    with _lock:
+        orders = _orders()
+        order = orders.get(order_no)
+        if not order:
+            return False, None
+        if order.get("status") == "paid":
+            return True, None
+        users = _load()
+        key = str(order.get("user") or "").lower()
+        user = users.get(key)
+        if user is None:
+            return False, None
+        _ready(user)
+        user["coins"] = int(user.get("coins", 0)) + int(order.get("coins") or 0)
+        order["status"] = "paid"
+        _save(users)
+        _save_orders(orders)
+        if key and key == str(active_name or "").lower():
+            _saved_coins = user["coins"]
+            return True, user["coins"]
+        return True, None
+
+
+ADMIN_FILE = DATA.parent / "admin.json"
+INVITES = DATA.parent / "invites.json"
+CHECKINS = DATA.parent / "checkins.json"
+_admin_sessions = {}
+
+
+def _read_list(path):
+    if not path.exists():
+        return []
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return []
+    return rows if isinstance(rows, list) else []
+
+
+def _write_list(path, rows):
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+
+
+def _add_invite(user, host):
+    rows = _read_list(INVITES)
+    rows.append({"user": user, "host": host, "coins": INVITE_COINS, "time": int(time.time())})
+    _write_list(INVITES, rows)
+
+
+def _add_checkin(user, day):
+    rows = _read_list(CHECKINS)
+    rows.append({"user": user, "date": day, "coins": CHECKIN_COINS, "time": int(time.time())})
+    _write_list(CHECKINS, rows)
+
+
+def _staff(user, invites):
+    return {
+        "name": user["name"],
+        "nickname": user.get("nickname") or "",
+        "email": user.get("email") or "",
+        "coins": int(user.get("coins") or 0),
+        "tron": user.get("tron") or "",
+        "invitedBy": user.get("invitedBy") or "",
+        "invites": int(invites),
+        "checkin": user.get("checkin") or "",
+        "blocked": bool(user.get("blocked")),
+        "created": int(user.get("created") or 0),
+    }
+
+
+def _invite_counts(users):
+    counts = {}
+    for user in users.values():
+        host = str(user.get("invitedBy") or "").lower()
+        if host:
+            counts[host] = counts.get(host, 0) + 1
+    return counts
+
+
+def _drop_sessions(name):
+    key = str(name or "").lower()
+    dead = [token for token, who in _sessions.items() if str(who).lower() == key]
+    for token in dead:
+        _sessions.pop(token, None)
+
+
+def ensure_admin():
+    with _lock:
+        return _ensure_admin()
+
+
+def _ensure_admin():
+    if ADMIN_FILE.exists():
+        return json.loads(ADMIN_FILE.read_text(encoding="utf-8"))
+    salt = secrets.token_hex(16)
+    record = {"name": "admin", "salt": salt, "hash": _hash("admin1234", salt)}
+    ADMIN_FILE.parent.mkdir(exist_ok=True)
+    ADMIN_FILE.write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+BOT_COUNT = 60
+BOT_COINS = 10000
+
+
+def ensure_bots():
+    """Create the house players once. Later races keep whatever coins they have left."""
+    with _lock:
+        users = _load()
+        changed = False
+        for number in range(1, BOT_COUNT + 1):
+            name = f"bot{number:02d}"
+            if name in users:
+                if not users[name].get("bot"):
+                    users[name]["bot"] = True
+                    changed = True
+                continue
+            salt = secrets.token_hex(16)
+            users[name] = {
+                "name": name,
+                "salt": salt,
+                "hash": _hash(secrets.token_hex(16), salt),
+                "nickname": name,
+                "avatar": (number % 20) + 1,
+                "email": "",
+                "coins": BOT_COINS,
+                "stake": 100,
+                "checkin": "",
+                "created": int(time.time()),
+                "bot": True,
+            }
+            changed = True
+        if changed:
+            _save(users)
+
+
+def bot_roster():
+    with _lock:
+        users = _load()
+        rows = []
+        for user in users.values():
+            if user.get("bot"):
+                rows.append({"name": user["name"], "coins": int(user.get("coins") or 0)})
+        return rows
+
+
+def set_bot_coins(name, coins):
+    with _lock:
+        users = _load()
+        user = users.get(str(name or "").lower())
+        if user is None or not user.get("bot"):
+            return
+        user["coins"] = max(0, int(coins))
+        _save(users)
+
+
+def admin_login(name, password):
+    name = str(name or "").strip()
+    password = str(password or "")
+    with _lock:
+        record = _ensure_admin()
+        if name != record.get("name") or _hash(password, record["salt"]) != record["hash"]:
+            return "账号或密码不对", ""
+        token = secrets.token_hex(16)
+        _admin_sessions[token] = record["name"]
+        return "", token
+
+
+def admin_logout(token):
+    with _lock:
+        _admin_sessions.pop(str(token or ""), None)
+
+
+def admin_who(token):
+    with _lock:
+        return _admin_sessions.get(str(token or ""), "")
+
+
+def admin_set_password(token, old, new):
+    old = str(old or "")
+    new = str(new or "")
+    if not 4 <= len(new) <= 32:
+        return "新密码请用 4 到 32 位"
+    with _lock:
+        if not _admin_sessions.get(str(token or "")):
+            return "请重新登录"
+        record = _ensure_admin()
+        if _hash(old, record["salt"]) != record["hash"]:
+            return "原密码不对"
+        salt = secrets.token_hex(16)
+        record["salt"] = salt
+        record["hash"] = _hash(new, salt)
+        ADMIN_FILE.write_text(json.dumps(record), encoding="utf-8")
+        return ""
+
+
+def remember_coins(coins):
+    global _saved_coins
+    with _lock:
+        _saved_coins = int(coins)
+
+
+def admin_users():
+    with _lock:
+        users = _load()
+        counts = _invite_counts(users)
+        rows = [_staff(user, counts.get(key, 0)) for key, user in users.items() if not user.get("bot")]
+    rows.sort(key=lambda row: (-row["created"], row["name"].lower()))
+    return rows
+
+
+def admin_update_user(name, coins=None, blocked=None, live=None):
+    key = str(name or "").strip().lower()
+    if coins is not None:
+        try:
+            coins = int(coins)
+        except (TypeError, ValueError):
+            return "金币要是整数", None, None, False
+        if coins < 0 or coins > 100_000_000:
+            return "金币超出范围", None, None, False
+    if blocked is not None:
+        blocked = bool(blocked)
+    with _lock:
+        users = _load()
+        user = users.get(key)
+        if user is None:
+            return "没有这个用户", None, None, False
+        _ready(user)
+        if live is not None and coins is None:
+            user["coins"] = int(live)
+        changed = None
+        if coins is not None:
+            user["coins"] = coins
+            changed = coins
+        kick = False
+        if blocked is not None:
+            user["blocked"] = blocked
+            if blocked:
+                _drop_sessions(user["name"])
+                kick = True
+        _save(users)
+        counts = _invite_counts(users)
+        return "", _staff(user, counts.get(key, 0)), changed, kick
+
+
+def admin_orders():
+    with _lock:
+        orders = _orders()
+    rows = []
+    for order_no, order in orders.items():
+        rows.append({
+            "id": order_no,
+            "user": order.get("user") or "",
+            "yuan": int(order.get("yuan") or 0),
+            "coins": int(order.get("coins") or 0),
+            "channel": order.get("channel") or "",
+            "status": order.get("status") or "pending",
+            "created": int(order.get("created") or 0),
+        })
+    rows.sort(key=lambda row: row["created"], reverse=True)
+    return rows
+
+
+def admin_credit(name, yuan, channel, live=None):
+    key = str(name or "").strip().lower()
+    try:
+        yuan = int(yuan)
+    except (TypeError, ValueError):
+        yuan = 0
+    channel = str(channel or "")
+    if yuan <= 0 or yuan > 1_000_000:
+        return "金额不对", None
+    if channel not in ("alipay", "wechat", "usdt", "manual"):
+        return "请选择渠道", None
+    coins = yuan * pay.COIN_PER_YUAN
+    with _lock:
+        users = _load()
+        user = users.get(key)
+        if user is None:
+            return "没有这个用户", None
+        _ready(user)
+        base = int(live) if live is not None else int(user.get("coins") or 0)
+        user["coins"] = base + coins
+        orders = _orders()
+        order_no = f"HR{int(time.time())}{secrets.token_hex(3)}"
+        orders[order_no] = {
+            "user": user["name"],
+            "yuan": yuan,
+            "coins": coins,
+            "channel": channel,
+            "status": "paid",
+            "address": "",
+            "created": int(time.time()),
+        }
+        _save(users)
+        _save_orders(orders)
+        if live is not None:
+            global _saved_coins
+            _saved_coins = user["coins"]
+            return "", user["coins"]
+        return "", None
+
+
+def admin_confirm_order(order_no, active_name=""):
+    ok, coins = fulfill_order(order_no, active_name)
+    if not ok:
+        return "没有这笔充值", None
+    return "", coins
+
+
+def admin_payouts():
+    with _lock:
+        rows_in = _payouts()
+    rows = []
+    for pid, row in rows_in.items():
+        rows.append({
+            "id": pid,
+            "user": row.get("user") or "",
+            "coins": int(row.get("coins") or 0),
+            "usdt": row.get("usdt") or "",
+            "address": row.get("address") or "",
+            "status": row.get("status") or "pending",
+            "created": int(row.get("created") or 0),
+        })
+    rows.sort(key=lambda row: row["created"], reverse=True)
+    return rows
+
+
+def admin_payout(pid, action, live_name="", live_coins=None):
+    action = str(action or "")
+    if action not in ("done", "reject"):
+        return "这个操作不允许", None
+    with _lock:
+        global _saved_coins
+        rows = _payouts()
+        row = rows.get(str(pid or ""))
+        if row is None:
+            return "没有这笔提现", None
+        if row.get("status") != "pending":
+            return "这笔已经处理过", None
+        sync = None
+        if action == "done":
+            row["status"] = "paid"
+        else:
+            users = _load()
+            key = str(row.get("user") or "").lower()
+            user = users.get(key)
+            if user is None:
+                return "没有这个用户", None
+            _ready(user)
+            amount = int(row.get("coins") or 0)
+            if live_coins is not None and key == str(live_name or "").lower():
+                base = int(live_coins)
+            else:
+                base = int(user.get("coins") or 0)
+            user["coins"] = base + amount
+            row["status"] = "rejected"
+            _save(users)
+            if key == str(live_name or "").lower():
+                _saved_coins = user["coins"]
+                sync = user["coins"]
+        _save_payouts(rows)
+        return "", sync
+
+
+def admin_checkins():
+    with _lock:
+        rows = list(_read_list(CHECKINS))
+        seen = {(str(row.get("user") or "").lower(), row.get("date") or "") for row in rows}
+        for user in _load().values():
+            day = user.get("checkin") or ""
+            if day and (user["name"].lower(), day) not in seen:
+                rows.append({"user": user["name"], "date": day, "coins": CHECKIN_COINS, "time": 0})
+    rows.sort(key=lambda row: (int(row.get("time") or 0), row.get("date") or ""), reverse=True)
+    return rows
+
+
+def admin_invites():
+    with _lock:
+        rows = list(_read_list(INVITES))
+        seen = {str(row.get("user") or "").lower() for row in rows}
+        for user in _load().values():
+            host = user.get("invitedBy") or ""
+            if host and user["name"].lower() not in seen:
+                rows.append({"user": user["name"], "host": host, "coins": INVITE_COINS, "time": int(user.get("created") or 0)})
+    rows.sort(key=lambda row: int(row.get("time") or 0), reverse=True)
+    return rows

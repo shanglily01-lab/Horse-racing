@@ -1,0 +1,1281 @@
+const ROW_SIZES = [5, 4, 3, 2, 1];
+const TEXT = {
+  en: {
+    eyebrow: "QUINELLA", title: "HORSE RACING", login: "LOGIN", register: "REGISTER",
+    name: "NAME", password: "PASSWORD", noAccount: "If you don't have an account",
+    haveAccount: "Already have an account", cancel: "CANCEL", save: "SAVE",
+    clear: "CLEAR", start: "START", next: "NEXT", claim: "Claim 500", coins: "COINS:",
+    nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
+    logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND",
+    deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
+    inviteCode: "INVITE CODE", inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
+    copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
+    checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
+    last10: "LAST 10 ODDS", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
+    oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
+    bannerWon: "{name} won {n}", someone: "Someone",
+    phaseBet: "Bet", phaseRace: "Running", phaseResult: "Result",
+    race: "Race {n}",
+    mailSent: "Code sent. The mail may land in spam. Check the spam folder.",
+    mailPreview: "No mail server on this machine. Your code is {n}",
+    amount: "AMOUNT", payMethod: "PAY WITH",
+    payTip: "1 yuan = 10 coins. Alipay works most often. Coins arrive after the payment succeeds.",
+    coinsOut: "COINS", tronAddress: "TRON ADDRESS", saveAddress: "Save this address",
+    uploadQr: "UPLOAD QR",
+    qrRead: "Tron address filled in from the QR code.",
+    withdrawTip: "USDT on TRON only. More than 10000 coins. 1 yuan = 10 coins, 1 USDT = 7 yuan. Arrives within 24 hours.",
+    withdrawDone: "Submitted. {n} USDT will arrive within 24 hours.",
+    payOpened: "Payment page opened. Coins arrive after it succeeds. If the jump fails, refresh the home page.",
+    usdtLine: "Send {n} USDT on TRON (TRC20). Coins arrive after the transfer is confirmed.",
+    mailNeed: "Only a bound email can recover the account and password. The mail may land in spam. Check the spam folder.",
+    forgot: "Forgot account or password", recover: "RECOVER", recoverSend: "SEND",
+    backLogin: "BACK TO LOGIN",
+    recoverHint: "Enter the bound email. The account and a new password will be sent there. The mail may land in spam. Check the spam folder.",
+    recoverSent: "Sent. The old password is now the new one in that mail. The mail may land in spam. Check the spam folder.",
+    recoverPreview: "No mail server on this machine. Account {name}, new password {password}",
+    rulesTitle: "HOW TO PLAY",
+    rulesPlay: "Six horses. You bet a quinella: two horses, either order. The cell shows the smaller number first, such as 1-6.",
+    rulesDraw: "Each race has 15 cells and 15 fixed odds, one odds on each cell. The places are shuffled every race. After betting closes, one of 1000 tickets is drawn. The cell showing that odds wins. The chance belongs to the odds, not to a fixed pair of horses.",
+    rulesPay: "A hit pays the coins on that cell times the odds. A miss pays 0 on that cell. One cell holds at most 1000 coins.",
+    rulesHeadOdds: "ODDS", rulesHeadTickets: "TICKETS", rulesHeadChance: "CHANCE",
+  },
+  zh: {
+    eyebrow: "连赢", title: "赛马", login: "登录", register: "注册",
+    name: "名字", password: "密码", noAccount: "如果没有账号",
+    haveAccount: "已有账号", cancel: "取消", save: "保存",
+    clear: "撤回", start: "开跑", next: "下一场", claim: "领取 500", coins: "金币:",
+    nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
+    logout: "登出", language: "语言", sound: "音效",
+    deposit: "充值", withdraw: "提现", invite: "邀请好友", checkin: "每日签到", rules: "玩法规则", close: "关闭",
+    inviteCode: "邀请码", inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
+    copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
+    checkinDone: "今天已经签过了", checkinBtn: "签到", perTap: "每次金币",
+    last10: "近 10 场", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
+    oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
+    bannerWon: "{name} 赢得 {n}", someone: "有人",
+    phaseBet: "下注", phaseRace: "开跑", phaseResult: "结算",
+    race: "第 {n} 场",
+    mailSent: "验证码已发出。邮件有可能发到垃圾邮箱，请到垃圾邮箱里找。",
+    mailPreview: "本机还没配发信，验证码是 {n}",
+    amount: "金额", payMethod: "支付方式",
+    payTip: "1 元 = 10 金币。优先用支付宝，成功率更高。支付成功后金币到账。",
+    coinsOut: "金币", tronAddress: "波场地址", saveAddress: "自动保存地址",
+    uploadQr: "上传二维码",
+    qrRead: "已从二维码识别出波场地址。",
+    withdrawTip: "只能提到波场地址的 USDT。金币要大于 10000，1 元 = 10 金币，1 U = 7 元，24 小时内到账。",
+    withdrawDone: "已提交。{n} USDT 将在 24 小时内到账。",
+    payOpened: "已打开支付页。支付成功后金币到账。如果没跳转，回到主页刷新。",
+    usdtLine: "请用波场 TRC20 转 {n} USDT。到账确认后金币才会加上。",
+    mailNeed: "只有绑定了邮箱，才能找回账号和密码。邮件有可能发到垃圾邮箱，请到垃圾邮箱里找。",
+    forgot: "忘记账号或密码", recover: "找回账号", recoverSend: "发送",
+    backLogin: "返回登录",
+    recoverHint: "填写绑定的邮箱。账号和新密码会发到这个邮箱。邮件有可能发到垃圾邮箱，请到垃圾邮箱里找。",
+    recoverSent: "已发到邮箱。原来的密码已换成信里的新密码。邮件有可能发到垃圾邮箱，请到垃圾邮箱里找。",
+    recoverPreview: "本机还没配发信。账号 {name}，新密码 {password}",
+    rulesTitle: "玩法规则",
+    rulesPlay: "六匹马。买的是两匹马的连赢，不分先后。格子上小号在前，例如 1-6。",
+    rulesDraw: "每局 15 个格子，15 个固定倍率各放一格，位置每局打乱。封盘后从 1000 张签里抽一张，抽出的倍率所在的那一格获胜。概率跟的是倍率，不是固定马号。",
+    rulesPay: "押中：这一格的下注金币 × 倍率。没押中：这一注赢得是 0。一格最多 1000 金币。",
+    rulesHeadOdds: "倍率", rulesHeadTickets: "张数", rulesHeadChance: "概率",
+  },
+};
+const MESSAGES = {
+  "Use 3 to 16 letters or numbers": "请用 3 到 16 位字母或数字",
+  "Use 4 to 32 characters": "密码请用 4 到 32 位",
+  "That name is taken": "这个名字已被占用",
+  "Name or password is wrong": "名字或密码不对",
+  "This account is blocked": "这个账号已停用",
+  "Use 1 to 16 characters": "昵称请用 1 到 16 位，不要空格",
+  "Pick an avatar": "请选一个头像",
+  "Pick an amount": "请选择充值金额",
+  "Pick a pay method": "请选择支付方式",
+  "Card payment is not configured": "微信和支付宝还没配置",
+  "USDT address is not configured": "波场 USDT 收款地址还没配置",
+  "Could not start payment": "支付没发起",
+  "More than 10000 coins": "提现要大于 10000 金币",
+  "Enter a Tron address": "请填写正确的波场钱包地址",
+  "Could not read the QR code": "没有识别出波场地址",
+  "Enter a real email": "请填写有效邮箱",
+  "This email is already bound": "这个邮箱已经绑好了",
+  "That email is already used": "这个邮箱已经绑定过了",
+  "Wait a minute before sending again": "刚刚发过，请稍等一分钟",
+  "Could not send the email": "邮件没发出去",
+  "That code is wrong": "验证码不对",
+  "Send a code first": "请先发送验证码",
+  "That code expired": "验证码已过期",
+  "That email is not bound": "这个邮箱还没绑定账号",
+  "Bet 1 to 1000 coins": "单次下注请填 1 到 1000",
+  "Enter a coin amount": "请填写金币数量",
+  "Not enough coins": "金币不够",
+  "Log in again": "请重新登录",
+  "That action is not allowed": "这个操作不行",
+  "Betting is closed": "已经封盘",
+  "This race is still on": "这局还没结束",
+  "That bet is not allowed": "这个下注不行",
+  "1000 coins max on one cell": "一格最多 1000",
+  "Can't claim now": "现在不能领取",
+  "That invite code is wrong": "邀请码不对",
+  "Already checked in today": "今天已经签过了",
+  "Try again": "请再试一次",
+};
+let lang = localStorage.getItem("horse-lang") === "zh" ? "zh" : "en";
+let soundOn = localStorage.getItem("horse-sound") !== "off";
+
+function t(key) {
+  return (TEXT[lang] && TEXT[lang][key]) || TEXT.en[key] || key;
+}
+
+function say(text) {
+  if (!text) return "";
+  if (lang === "zh") return MESSAGES[text] || text;
+  const english = Object.keys(MESSAGES).find((key) => MESSAGES[key] === text);
+  return english || text;
+}
+
+function fill(key, value) {
+  return t(key).replace("{n}", value);
+}
+
+const boardEl = document.querySelector("#board");
+const filmEl = document.querySelector("#film");
+const gallop = new Audio("assets/races/run.mp3");
+const coinHit = new Audio("assets/races/coin-hit.wav");
+coinHit.preload = "auto";
+const betDing = new Audio("assets/races/bet-ding.wav");
+betDing.preload = "auto";
+let coinHitTimers = [];
+const WIN_SOUND_NAMES = ["clap1", "clap2", "flowers1", "flowers2", "coins1", "coins2", "medal1", "medal2", "burst1", "burst2", "fireworks", "fireworksB"];
+const winSounds = Object.fromEntries(WIN_SOUND_NAMES.map((name) => {
+  const audio = new Audio(`assets/races/${name}.wav`);
+  audio.preload = "auto";
+  return [name, audio];
+}));
+
+function stopWinSounds() {
+  WIN_SOUND_NAMES.forEach((name) => {
+    const audio = winSounds[name];
+    audio.pause();
+    try { audio.currentTime = 0; } catch (error) {}
+  });
+}
+
+function unlockWinSounds() {
+  const audio = winSounds.fireworks;
+  audio.play().then(() => {
+    audio.pause();
+    audio.currentTime = 0;
+  }).catch(() => {});
+  coinHit.play().then(() => {
+    coinHit.pause();
+    coinHit.currentTime = 0;
+  }).catch(() => {});
+  betDing.play().then(() => {
+    betDing.pause();
+    betDing.currentTime = 0;
+  }).catch(() => {});
+}
+
+function playBetDing() {
+  if (!soundOn) return;
+  const audio = new Audio(betDing.src);
+  audio.volume = 0.8;
+  audio.play().catch(() => {});
+}
+
+function clearCoinHits() {
+  coinHitTimers.forEach((id) => window.clearTimeout(id));
+  coinHitTimers = [];
+}
+
+function playCoinHit() {
+  if (!soundOn) return;
+  const audio = new Audio(coinHit.src);
+  audio.volume = 0.9;
+  audio.playbackRate = 0.92 + Math.random() * 0.16;
+  audio.play().catch(() => {});
+}
+const finishEl = document.querySelector("#finish-win");
+const calloutEl = document.querySelector("#callout");
+const noteEl = document.querySelector("#note");
+
+let note = "";
+let state = null;
+let audioRound = 0;
+let winRound = 0;
+let flashRound = 0;
+let serial = 0;
+let lastSig = "";
+
+function seat() {
+  return state.seats[0];
+}
+
+async function post(url, body) {
+  const mine = ++serial;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  const payload = await response.json();
+  if (mine !== serial) return;
+  note = payload.message || "";
+  apply(payload.state);
+}
+
+function apply(next) {
+  const previous = state;
+  state = next;
+  syncFilm();
+  showFinish();
+  const sig = JSON.stringify([next.phase, next.round, next.board, next.seats, next.winner, next.lines, next.recent, next.feed, note]);
+  if (sig !== lastSig) {
+    lastSig = sig;
+    render();
+  }
+  paintTimer();
+  if (previous && previous.phase !== "race" && next.phase === "race") {
+    audioRound = next.round;
+    if (soundOn) {
+      gallop.currentTime = 0;
+      gallop.play().catch(() => {});
+    }
+    if (myWinAmount() > 0 && flashRound !== next.round) {
+      flashRound = next.round;
+      playFlash();
+    }
+  }
+  if (next.phase !== "race" || !soundOn) gallop.pause();
+}
+
+function myWinAmount() {
+  if (!state || !state.winner) return 0;
+  const staked = seat().bets[state.winner.code] || 0;
+  return staked * state.winner.odds;
+}
+
+function atFinish() {
+  if (!state || !state.winner) return false;
+  if (state.phase === "result") return true;
+  return state.phase === "race" && state.remain <= 0.35;
+}
+
+function showFinish() {
+  if (!atFinish()) {
+    finishEl.hidden = true;
+    finishEl.innerHTML = "";
+    finishEl.classList.remove("flash");
+    delete finishEl.dataset.round;
+    return;
+  }
+  const mine = myWinAmount();
+  if (finishEl.dataset.round !== String(state.round)) {
+    finishEl.dataset.round = String(state.round);
+    finishEl.textContent = `${mine}[${state.winner.odds}]`;
+    finishEl.classList.remove("flash");
+    void finishEl.offsetWidth;
+    finishEl.classList.add("flash");
+  }
+  finishEl.hidden = false;
+  if (mine <= 0 || winRound === state.round) return;
+  winRound = state.round;
+  playWinFx(mine);
+  gallop.pause();
+}
+
+const fxEl = document.querySelector("#fx");
+const cheerEl = document.querySelector("#cheer");
+let fxTimer = 0;
+
+function playFlash() {
+  window.clearTimeout(fxTimer);
+  fxEl.className = "fx";
+  fxEl.innerHTML = `<i class="wash"></i><i class="flare"></i><i class="ring"></i><i class="spark s1"></i><i class="spark s2"></i><i class="spark s3"></i><i class="spark s4"></i>`;
+  fxEl.hidden = false;
+  fxTimer = window.setTimeout(() => {
+    fxEl.hidden = true;
+    fxEl.className = "fx";
+    fxEl.innerHTML = "";
+  }, 1600);
+}
+
+const coinFlyEl = document.querySelector("#coin-fly");
+let coinTimer = 0;
+let shownCoins = null;
+let coinGoal = null;
+let coinHop = 1;
+let coinTickTimer = 0;
+
+function coinCount(amount) {
+  if (amount >= 1000) return 18;
+  if (amount >= 500) return 14;
+  if (amount >= 200) return 11;
+  if (amount >= 50) return 8;
+  return 6;
+}
+
+function playCoinFly(amount) {
+  const track = document.querySelector("#track").getBoundingClientRect();
+  const target = (document.querySelector(".coin-mark") || document.querySelector("#coins")).getBoundingClientRect();
+  const endX = target.left + target.width / 2;
+  const endY = target.top + target.height / 2;
+  const count = coinCount(amount);
+  window.clearTimeout(coinTimer);
+  clearCoinHits();
+  const coins = [];
+  for (let i = 0; i < count; i += 1) {
+    const x = track.left + track.width * (0.26 + Math.random() * 0.48);
+    const y = track.top + track.height * (0.38 + Math.random() * 0.34);
+    const delay = (i / Math.max(count - 1, 1)) * 0.55;
+    const sway = (Math.random() - 0.5) * 80;
+    coins.push(`<i style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;--dx:${(endX - x).toFixed(1)}px;--dy:${(endY - y).toFixed(1)}px;--sway:${sway.toFixed(1)}px;--delay:${delay.toFixed(3)}s"></i>`);
+  }
+  coinFlyEl.innerHTML = coins.join("");
+  coinFlyEl.hidden = false;
+  if (soundOn) {
+    for (let i = 0; i < count; i += 1) {
+      const delay = (i / Math.max(count - 1, 1)) * 0.55;
+      coinHitTimers.push(window.setTimeout(playCoinHit, (delay + 1.05) * 1000));
+    }
+  }
+  coinTimer = window.setTimeout(() => {
+    coinFlyEl.hidden = true;
+    coinFlyEl.innerHTML = "";
+  }, 1880);
+}
+
+function bumpCoin() {
+  const el = document.querySelector("#coins");
+  el.classList.remove("tick");
+  void el.offsetWidth;
+  el.classList.add("tick");
+}
+
+function runCoinTick() {
+  const el = document.querySelector("#coins");
+  if (shownCoins >= coinGoal) {
+    coinTickTimer = 0;
+    shownCoins = coinGoal;
+    el.textContent = String(shownCoins);
+    return;
+  }
+  shownCoins = Math.min(coinGoal, shownCoins + coinHop);
+  el.textContent = String(shownCoins);
+  bumpCoin();
+  coinTickTimer = shownCoins >= coinGoal ? 0 : window.setTimeout(runCoinTick, 110);
+}
+
+function paintCoins(next) {
+  const el = document.querySelector("#coins");
+  const value = Math.max(0, Number(next) || 0);
+  if (shownCoins === null) {
+    shownCoins = value;
+    coinGoal = value;
+    el.textContent = String(value);
+    return;
+  }
+  if (value === coinGoal) return;
+  if (value < shownCoins) {
+    window.clearTimeout(coinTickTimer);
+    coinTickTimer = 0;
+    coinGoal = value;
+    shownCoins = value;
+    el.textContent = String(value);
+    bumpCoin();
+    return;
+  }
+  coinGoal = value;
+  const gap = coinGoal - shownCoins;
+  const hops = Math.min(coinCount(gap), gap);
+  coinHop = Math.max(1, Math.round(gap / hops));
+  if (!coinTickTimer) runCoinTick();
+}
+
+function fireworkCount(amount) {
+  if (amount >= 1000) return 18;
+  if (amount >= 500) return 14;
+  if (amount >= 200) return 10;
+  if (amount >= 50) return 7;
+  return 5;
+}
+
+function fireworkHtml(count) {
+  const hues = [8, 42, 0, 28, 350, 45];
+  const shells = [];
+  for (let n = 0; n < count; n += 1) {
+    const left = 8 + Math.random() * 84;
+    const top = 8 + Math.random() * 58;
+    const delay = (n / Math.max(count - 1, 1)) * 1.6;
+    const life = Math.max(0.9, 2.9 - delay - 0.42);
+    const hue = hues[n % hues.length];
+    const sparks = [];
+    for (let s = 0; s < 18; s += 1) {
+      const angle = (Math.PI * 2 * s) / 18;
+      const dist = 46 + (s % 2) * 28 + Math.random() * 10;
+      const drop = 36 + Math.random() * 40;
+      sparks.push(`<i style="--dx:${(Math.cos(angle) * dist).toFixed(1)}px;--dy:${(Math.sin(angle) * dist).toFixed(1)}px;--rot:${(angle * 180 / Math.PI + 90).toFixed(1)}deg;--drop:${drop.toFixed(1)}px"></i>`);
+    }
+    shells.push(`<span class="shell" style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;--delay:${delay.toFixed(3)}s;--life:${life.toFixed(2)}s;--hue:${hue}"><em></em><s></s><b></b>${sparks.join("")}</span>`);
+  }
+  return shells.join("");
+}
+
+function playWinFx(amount) {
+  const count = fireworkCount(amount);
+  window.clearTimeout(fxTimer);
+  fxEl.hidden = true;
+  fxEl.className = "fx";
+  fxEl.innerHTML = "";
+  cheerEl.className = "cheer fire";
+  cheerEl.innerHTML = fireworkHtml(count);
+  cheerEl.hidden = false;
+  fxTimer = window.setTimeout(() => {
+    cheerEl.hidden = true;
+    cheerEl.className = "cheer";
+    cheerEl.innerHTML = "";
+  }, 3000);
+  playCoinFly(amount);
+  if (!soundOn) return;
+  stopWinSounds();
+  winSounds.fireworks.currentTime = 0;
+  winSounds.fireworks.playbackRate = 1;
+  winSounds.fireworks.play().catch(() => {});
+  winSounds.fireworksB.currentTime = 0;
+  winSounds.fireworksB.playbackRate = 1;
+  winSounds.fireworksB.play().catch(() => {});
+}
+
+function syncFilm() {
+  let file = "gate.png";
+  if (state.winner && state.phase === "race" && state.remain > 0.35) {
+    file = `${state.winner.code}.gif`;
+  } else if (state.winner) {
+    file = `${state.winner.code}-end.png`;
+  }
+  if (filmEl.dataset.file === file) return;
+  filmEl.dataset.file = file;
+  filmEl.src = `assets/races/${file}`;
+}
+
+function renderRecent() {
+  const recent = state.recent || [];
+  const box = document.querySelector("#recent");
+  if (!recent.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  const rows = recent.map((row) => {
+    const bet = row.bet || 0;
+    const won = row.won || 0;
+    return `<p><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span></p>`;
+  }).join("");
+  box.innerHTML = `
+    <span>${t("last10")}</span>
+    <p class="head"><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span></p>
+    ${rows}`;
+}
+
+function setCallout() {
+  if (state.phase === "bet") {
+    if (calloutEl.dataset.mode === "bet") return;
+    calloutEl.dataset.mode = "bet";
+    calloutEl.className = "callout blink";
+    calloutEl.textContent = t("place");
+    return;
+  }
+  if (state.phase === "result") {
+    calloutEl.dataset.mode = "result";
+    calloutEl.className = "callout";
+    calloutEl.textContent = `${state.winner.code} · ${state.winner.odds}`;
+    return;
+  }
+  if (calloutEl.dataset.mode === "race") return;
+  calloutEl.dataset.mode = "race";
+  calloutEl.className = "callout run";
+  const band = "&gt;&gt;".repeat(80);
+  calloutEl.innerHTML = `<span class="ticker"><span>${band}</span><span>${band}</span></span>`;
+}
+
+function render() {
+  document.querySelector("#race-no").textContent = fill("race", state.round);
+  document.querySelector("#phase-label").textContent = t(state.phase === "bet" ? "phaseBet" : state.phase === "race" ? "phaseRace" : "phaseResult");
+  setCallout();
+
+  paintBoard();
+  paintBanner();
+
+  noteEl.textContent = say(note);
+  paintCoins(seat().medals);
+  renderRecent();
+
+  document.querySelector("#lock").hidden = state.phase !== "bet";
+  document.querySelector("#refund").hidden = state.phase !== "bet";
+  document.querySelector("#next").hidden = state.phase !== "result";
+  document.querySelector("#refill").hidden = !(state.phase === "bet" && seat().medals === 0);
+}
+
+async function refresh() {
+  const mine = serial;
+  const response = await fetch("/api/state");
+  const next = await response.json();
+  if (mine !== serial) return;
+  apply(next);
+}
+
+function paintTimer() {
+  const el = document.querySelector("#timer");
+  if (!state || state.phase !== "bet") {
+    el.textContent = "";
+    el.classList.remove("warn");
+    return;
+  }
+  const seconds = Math.max(0, Math.ceil(state.remain));
+  el.textContent = String(seconds);
+  el.classList.toggle("warn", seconds <= 10);
+}
+
+function cellClass(cell) {
+  const mine = seat().bets[cell.code] || 0;
+  const win = state.phase === "result" && state.winner && state.winner.code === cell.code;
+  return [mine ? "active" : "", win ? "win" : ""].filter(Boolean).join(" ");
+}
+
+const CHEERS = [
+  { min: 5000, tier: 10, sets: ["👑💎🏆", "💎👑✨", "🏆💎👑"] },
+  { min: 2000, tier: 9, sets: ["✨🏆🎉", "🔥✨🏆", "🎉👑✨"] },
+  { min: 1000, tier: 8, sets: ["👑💎✨", "👑🏆💰", "💎👑🎉"] },
+  { min: 700, tier: 7, sets: ["💐🎁🌹", "🎀🌹🎁", "🎁🌸🎊"] },
+  { min: 400, tier: 6, sets: ["🏆🥇✨", "🏅🏆✨", "🥇🏆🎉"] },
+  { min: 200, tier: 5, sets: ["💰💵✨", "💵💰🎉", "💰✨🎁"] },
+  { min: 100, tier: 4, sets: ["🎉🎈🎁", "🎊🎁✨", "🎈🎉🎊"] },
+  { min: 50, tier: 3, sets: ["🌸🌷🌺", "🌼💐🌸", "🌺🌷🌼"] },
+  { min: 20, tier: 2, sets: ["🍬🎀🎉", "🍭🎉🎀", "🎊🍬✨"] },
+  { min: 0, tier: 1, sets: ["👏🙌", "👍🎵", "🙌👏"] },
+];
+
+function cheer(won, n) {
+  const band = CHEERS.find((row) => won >= row.min);
+  return { tier: band.tier, icons: band.sets[n % band.sets.length] };
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]));
+}
+
+function paintBanner() {
+  const el = document.querySelector("#win-banner");
+  const wins = ((state && state.feed) || []).filter((row) => row.won > 0).concat(((state && state.recent) || []).filter((row) => row.won > 0));
+  const name = (profile && (profile.display || profile.name)) || t("someone");
+  const sig = `${lang}|${name}|${wins.map((row) => `${row.code}:${row.won}`).join(",")}`;
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.hidden = false;
+  if (!wins.length) {
+    el.innerHTML = "";
+    return;
+  }
+  let rows = wins.slice();
+  while (rows.length < 8) rows = rows.concat(wins);
+  const mineName = profile && (profile.display || profile.name) || "";
+  const html = rows.map((row, index) => {
+    const mark = cheer(row.won, index);
+    const who = row.name || name;
+    const text = t("bannerWon").replace("{name}", who).replace("{n}", row.won);
+    const mine = mineName && who === mineName ? " mine" : "";
+    return `<span class="hit hit-${mark.tier}${mine}"><span class="icons">${mark.icons}</span><span class="words">${escapeHtml(text)}</span></span>`;
+  }).join("");
+  el.innerHTML = `<span class="ticker"><span class="lane">${html}</span><span class="lane">${html}</span></span>`;
+}
+
+function paintBoard() {
+  const key = state.board.map((cell) => `${cell.code}:${cell.odds}`).join(",");
+  const table = boardEl.querySelector("table");
+  if (!table || boardEl.dataset.board !== key) {
+    let cursor = 0;
+    const rows = ROW_SIZES.map((size, row) => {
+      const cells = state.board.slice(cursor, cursor + size).map((cell) => {
+        const mine = seat().bets[cell.code] || 0;
+        const crowd = crowdOn(cell.code);
+        return `<td class="${cellClass(cell)}" data-key="${cell.code}">${cell.odds}${mine ? `<i>${mine}</i>` : ""}${crowd ? `<em>${crowd}</em>` : ""}</td>`;
+      }).join("");
+      cursor += size;
+      return `<tr><td class="row-no"><span>${row + 1}</span></td>${cells}</tr>`;
+    }).join("");
+    boardEl.dataset.board = key;
+    boardEl.innerHTML = `
+      <div class="grid">
+        <table>
+          <thead><tr><th></th><th>6</th><th>5</th><th>4</th><th>3</th><th>2</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <button type="button" id="stake-btn"></button>
+        <p class="marks"><span class="odds">${t("oddsMark")}</span><span class="bet">${t("betMark")}</span></p>
+      </div>`;
+    paintStake();
+    return;
+  }
+  state.board.forEach((cell) => {
+    const td = table.querySelector(`td[data-key="${cell.code}"]`);
+    if (!td) return;
+    td.className = cellClass(cell);
+    const mine = seat().bets[cell.code] || 0;
+    let badge = td.querySelector("i");
+    if (mine) {
+      if (!badge) {
+        badge = document.createElement("i");
+        td.appendChild(badge);
+      }
+      if (badge.textContent !== String(mine)) badge.textContent = String(mine);
+    } else if (badge) {
+      badge.remove();
+    }
+    paintCrowd(td, crowdOn(cell.code));
+  });
+  const oddsEl = boardEl.querySelector(".odds");
+  const betEl = boardEl.querySelector(".bet");
+  if (oddsEl) oddsEl.textContent = t("oddsMark");
+  if (betEl) betEl.textContent = t("betMark");
+  paintStake();
+}
+
+function crowdOn(code) {
+  let total = 0;
+  (state.seats || []).slice(1).forEach((seatRow) => {
+    total += seatRow.bets[code] || 0;
+  });
+  return total;
+}
+
+function paintCrowd(td, amount) {
+  let badge = td.querySelector("em");
+  if (amount) {
+    if (!badge) {
+      badge = document.createElement("em");
+      td.appendChild(badge);
+    }
+    if (badge.textContent !== String(amount)) badge.textContent = String(amount);
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+function paintStake() {
+  const button = boardEl.querySelector("#stake-btn");
+  if (button) button.textContent = `${t("stake")} ${stake}`;
+}
+
+boardEl.addEventListener("mousedown", (event) => {
+  if (event.target.closest("td")) event.preventDefault();
+});
+boardEl.addEventListener("click", (event) => {
+  if (event.target.closest("#stake-btn")) {
+    if (sessionStorage.getItem(TOKEN_KEY)) openProfile("stake");
+    else openAuth("login");
+    return;
+  }
+  const cell = event.target.closest("td[data-key]");
+  if (!cell || !state || state.phase !== "bet") return;
+  playBetDing();
+  post("/api/bet", { seat: seat().id, code: cell.dataset.key, amount: stake });
+});
+
+document.querySelector("#refund").addEventListener("click", () => post("/api/refund", { seat: seat().id }));
+document.querySelector("#lock").addEventListener("click", () => post("/api/close"));
+document.querySelector("#next").addEventListener("click", () => post("/api/next"));
+document.querySelector("#refill").addEventListener("click", () => post("/api/refill", { seat: seat().id }));
+
+document.addEventListener("pointerdown", () => {
+  if (!soundOn) return;
+  unlockWinSounds();
+}, { once: true });
+
+refresh();
+setInterval(refresh, 400);
+
+const TOKEN_KEY = "horse-token";
+const authMask = document.querySelector("#auth-mask");
+const authForm = document.querySelector("#auth-form");
+const authTitle = document.querySelector("#auth-title");
+const authError = document.querySelector("#auth-error");
+const authSubmit = document.querySelector("#auth-submit");
+let authMode = "login";
+let stake = 1;
+let profile = null;
+const userMenu = document.querySelector("#user-menu");
+const profileMask = document.querySelector("#profile-mask");
+const profileForm = document.querySelector("#profile-form");
+let emailStep = "send";
+const profileInput = document.querySelector("#profile-input");
+const profileError = document.querySelector("#profile-error");
+let profileKind = "nickname";
+let selectedAvatar = 1;
+let selectedYuan = 10;
+let selectedChannel = "alipay";
+const YUAN_PACKS = [10, 30, 50, 100, 200, 300];
+const PAY_CHANNELS = [
+  { id: "alipay", label: "支付宝" },
+  { id: "wechat", label: "微信" },
+  { id: "usdt", label: "USDT" },
+];
+
+function avatarSrc(id) {
+  const n = Math.min(20, Math.max(1, Number(id) || 1));
+  return `assets/avatars/${String(n).padStart(2, "0")}.jpg`;
+}
+
+function paintAvatar(id) {
+  document.querySelector("#avatar-img").src = avatarSrc(id);
+}
+
+function paintPick() {
+  document.querySelectorAll("#avatar-pick button").forEach((button) => {
+    button.classList.toggle("on", Number(button.dataset.avatar) === selectedAvatar);
+  });
+}
+
+const avatarPick = document.querySelector("#avatar-pick");
+for (let i = 1; i <= 20; i += 1) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.avatar = String(i);
+  button.innerHTML = `<img src="${avatarSrc(i)}" alt="">`;
+  button.addEventListener("click", () => {
+    selectedAvatar = i;
+    paintPick();
+  });
+  avatarPick.appendChild(button);
+}
+
+function paintDeposit() {
+  document.querySelectorAll("#deposit-amounts button").forEach((button) => {
+    button.classList.toggle("on", Number(button.dataset.yuan) === selectedYuan);
+  });
+  document.querySelectorAll("#deposit-channels button").forEach((button) => {
+    button.classList.toggle("on", button.dataset.channel === selectedChannel);
+  });
+}
+
+const amountPick = document.querySelector("#deposit-amounts");
+YUAN_PACKS.forEach((yuan) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.yuan = String(yuan);
+  button.innerHTML = `<b>¥${yuan}</b><small>${yuan * 10}</small>`;
+  button.addEventListener("click", () => {
+    selectedYuan = yuan;
+    paintDeposit();
+  });
+  amountPick.appendChild(button);
+});
+const channelPick = document.querySelector("#deposit-channels");
+PAY_CHANNELS.forEach((item) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = item.id;
+  button.dataset.channel = item.id;
+  button.textContent = item.label;
+  button.addEventListener("click", () => {
+    selectedChannel = item.id;
+    paintDeposit();
+  });
+  channelPick.appendChild(button);
+});
+document.querySelector("#deposit-copy").addEventListener("click", async () => {
+  const address = document.querySelector("#deposit-address").textContent;
+  try {
+    await navigator.clipboard.writeText(address);
+    document.querySelector("#deposit-copy").textContent = t("copied");
+  } catch (error) {
+    document.querySelector("#deposit-copy").textContent = address;
+  }
+});
+document.querySelector("#withdraw-qr").addEventListener("change", async (event) => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const response = await fetch("/api/tron-qr", {
+    method: "POST",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  });
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch (error) {
+    payload = {};
+  }
+  if (!payload.address) {
+    profileError.textContent = say(payload.message || "Could not read the QR code");
+    return;
+  }
+  document.querySelector("#withdraw-address").value = payload.address;
+  profileError.textContent = "";
+  document.querySelector("#withdraw-note").textContent = t("qrRead");
+});
+
+function showUser(next) {
+  const name = !next ? "" : (typeof next === "string" ? next : (next.display || next.name || ""));
+  profile = next && typeof next === "object" ? next : null;
+  stake = profile && profile.stake ? profile.stake : 1;
+  document.querySelector("#auth-guest").hidden = Boolean(name);
+  document.querySelector("#auth-user").hidden = !name;
+  document.querySelector("#user-name").textContent = name;
+  document.querySelector("#avatar").setAttribute("aria-label", name || "Account");
+  paintAvatar(profile && profile.avatar);
+  if (!name) userMenu.hidden = true;
+  if (state) paintBanner();
+  paintStake();
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const recover = mode === "recover";
+  const title = recover ? t("recover") : (mode === "register" ? t("register") : t("login"));
+  authTitle.textContent = title;
+  authSubmit.textContent = recover ? t("recoverSend") : title;
+  document.querySelector("#name-row").hidden = recover;
+  document.querySelector("#password-row").hidden = recover;
+  document.querySelector("#recover-email-row").hidden = !recover;
+  document.querySelector("#recover-row").hidden = recover;
+  authForm.name.required = !recover;
+  authForm.password.required = !recover;
+  authForm.recoverEmail.required = recover;
+  const note = document.querySelector("#recover-note");
+  note.hidden = !recover;
+  note.textContent = recover ? t("recoverHint") : "";
+  document.querySelector("#auth-hint-text").hidden = recover;
+  document.querySelector("#auth-hint-text").textContent = mode === "register" ? t("haveAccount") : t("noAccount");
+  document.querySelector("#auth-account-hint").classList.toggle("is-back", recover);
+  document.querySelector("#auth-switch").textContent = recover ? t("backLogin") : (mode === "register" ? t("login") : t("register"));
+  document.querySelector("#invite-row").hidden = mode !== "register";
+  authError.textContent = "";
+  authForm.password.autocomplete = mode === "register" ? "new-password" : "current-password";
+}
+
+function openAuth(mode) {
+  setAuthMode(mode);
+  authForm.reset();
+  authMask.hidden = false;
+  (mode === "recover" ? authForm.recoverEmail : authForm.name).focus();
+}
+
+function closeAuth() {
+  authMask.hidden = true;
+}
+
+async function authPost(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  try {
+    return await response.json();
+  } catch (error) {
+    return { ok: false, message: "Try again" };
+  }
+}
+
+document.querySelector("#login").addEventListener("click", () => openAuth("login"));
+document.querySelector("#auth-switch").addEventListener("click", () => {
+  setAuthMode(authMode === "recover" ? "login" : (authMode === "register" ? "login" : "register"));
+});
+document.querySelector("#auth-recover").addEventListener("click", () => setAuthMode("recover"));
+document.querySelector("#auth-cancel").addEventListener("click", closeAuth);
+authMask.addEventListener("click", (event) => {
+  if (event.target === authMask) closeAuth();
+});
+function closeMenu() {
+  userMenu.hidden = true;
+  document.querySelector("#avatar").setAttribute("aria-expanded", "false");
+}
+
+function logout() {
+  const token = sessionStorage.getItem(TOKEN_KEY) || "";
+  sessionStorage.removeItem(TOKEN_KEY);
+  closeMenu();
+  closeProfile();
+  closeBonus();
+  closeRules();
+  showUser("");
+  authPost("/api/logout", { token });
+}
+
+function openProfile(kind) {
+  profileKind = kind;
+  closeMenu();
+  const titles = {
+    nickname: [t("nickname"), t("nickname"), profile && profile.nickname || ""],
+    email: [t("email"), t("email"), profile && profile.email || ""],
+    deposit: [t("deposit"), t("coins").replace(":", ""), ""],
+    withdraw: [t("withdraw"), t("coins").replace(":", ""), ""],
+    stake: [t("stake"), t("perTap"), String(stake || 1)],
+  };
+  const [title, label, value] = titles[kind];
+  const cash = kind === "deposit" || kind === "withdraw";
+  emailStep = "send";
+  document.querySelector("#profile-code-row").hidden = true;
+  document.querySelector("#profile-code").value = "";
+  document.querySelector("#profile-mail-hint").hidden = true;
+  const mailNote = document.querySelector("#profile-mail-note");
+  mailNote.hidden = kind !== "email";
+  mailNote.textContent = kind === "email" ? t("mailNeed") : "";
+  document.querySelector("#avatar-pick-wrap").hidden = kind !== "nickname";
+  document.querySelector("#deposit-box").hidden = kind !== "deposit";
+  document.querySelector("#deposit-usdt").hidden = true;
+  document.querySelector("#withdraw-box").hidden = kind !== "withdraw";
+  document.querySelector("#profile-label").hidden = kind === "deposit" || kind === "withdraw";
+  profileInput.required = kind !== "deposit" && kind !== "withdraw";
+  if (kind === "withdraw") {
+    document.querySelector("#withdraw-amount").value = "";
+    document.querySelector("#withdraw-address").value = profile && profile.tron || "";
+    document.querySelector("#withdraw-save").checked = false;
+    document.querySelector("#withdraw-note").textContent = t("withdrawTip");
+  }
+  if (kind === "deposit") {
+    selectedYuan = 10;
+    selectedChannel = "alipay";
+    paintDeposit();
+    document.querySelector("#deposit-note").textContent = t("payTip");
+    document.querySelector("#deposit-copy").textContent = t("copy");
+  }
+  if (kind === "nickname") {
+    selectedAvatar = Math.min(20, Math.max(1, Number(profile && profile.avatar) || 1));
+    paintPick();
+  }
+  document.querySelector("#profile-title").textContent = title;
+  document.querySelector("#profile-label-text").textContent = label;
+  profileInput.value = value;
+  profileInput.type = kind === "email" ? "email" : "text";
+  profileInput.inputMode = cash || kind === "stake" ? "numeric" : "text";
+  profileError.textContent = "";
+  document.querySelector("#profile-save").textContent = kind === "email" ? t("sendCode") : (cash ? t(kind) : t("save"));
+  profileMask.hidden = false;
+  if (kind === "deposit") document.querySelector("#deposit-amounts button").focus();
+  else if (kind === "withdraw") document.querySelector("#withdraw-amount").focus();
+  else profileInput.focus();
+}
+
+function closeProfile() {
+  profileMask.hidden = true;
+}
+
+const bonusMask = document.querySelector("#bonus-mask");
+const bonusForm = document.querySelector("#bonus-form");
+let bonusKind = "";
+
+function openBonus(kind) {
+  bonusKind = kind;
+  closeMenu();
+  const done = Boolean(profile && profile.checked);
+  document.querySelector("#bonus-title").textContent = t(kind);
+  document.querySelector("#bonus-text").textContent = kind === "invite"
+    ? t("inviteText")
+    : (done ? t("checkinDone") : t("checkinText"));
+  const code = document.querySelector("#bonus-code");
+  code.hidden = kind !== "invite";
+  code.textContent = kind === "invite" && profile ? profile.name || profile.code || "" : "";
+  const go = document.querySelector("#bonus-go");
+  go.hidden = kind === "checkin" && done;
+  go.textContent = kind === "invite" ? t("copy") : t("checkinBtn");
+  document.querySelector("#bonus-error").textContent = "";
+  bonusMask.hidden = false;
+}
+
+function closeBonus() {
+  bonusMask.hidden = true;
+}
+
+async function saveProfile() {
+  const token = sessionStorage.getItem(TOKEN_KEY) || "";
+  const cash = profileKind === "deposit" || profileKind === "withdraw";
+  if (profileKind === "email" && emailStep === "code") {
+    const payload = await authPost("/api/profile", {
+      token,
+      kind: "email-code",
+      value: document.querySelector("#profile-code").value,
+    });
+    if (!payload.ok) {
+      profileError.textContent = say(payload.message || "Try again");
+      return;
+    }
+    showUser(payload.profile);
+    closeProfile();
+    return;
+  }
+  if (profileKind === "deposit") {
+    const payload = await authPost("/api/cash", {
+      token,
+      action: "deposit",
+      amount: selectedYuan,
+      channel: selectedChannel,
+    });
+    if (!payload.ok) {
+      profileError.textContent = say(payload.message || "Try again");
+      return;
+    }
+    profileError.textContent = "";
+    const note = document.querySelector("#deposit-note");
+    const usdt = document.querySelector("#deposit-usdt");
+    if (payload.payUrl) {
+      usdt.hidden = true;
+      note.textContent = t("payOpened");
+      window.open(payload.payUrl, "_blank");
+      return;
+    }
+    if (payload.address) {
+      note.textContent = t("usdtLine").replace("{n}", String(payload.yuan));
+      document.querySelector("#deposit-usdt-line").textContent = "TRON · TRC20";
+      document.querySelector("#deposit-address").textContent = payload.address;
+      document.querySelector("#deposit-copy").textContent = t("copy");
+      usdt.hidden = false;
+      return;
+    }
+    note.textContent = t("payTip");
+    return;
+  }
+  if (profileKind === "withdraw") {
+    const payload = await authPost("/api/cash", {
+      token,
+      action: "withdraw",
+      amount: Number(document.querySelector("#withdraw-amount").value),
+      address: document.querySelector("#withdraw-address").value,
+      save: document.querySelector("#withdraw-save").checked,
+    });
+    if (!payload.ok) {
+      profileError.textContent = say(payload.message || "Try again");
+      return;
+    }
+    showUser(payload.profile);
+    profileError.textContent = "";
+    document.querySelector("#withdraw-note").textContent = t("withdrawDone").replace("{n}", payload.usdt || "");
+    document.querySelector("#withdraw-amount").value = "";
+    return;
+  }
+  const payload = cash
+    ? await authPost("/api/cash", { token, action: profileKind, amount: Number(profileInput.value) })
+    : await authPost("/api/profile", {
+      token,
+      kind: profileKind,
+      value: profileKind === "stake" ? Number(profileInput.value) : profileInput.value,
+      avatar: selectedAvatar,
+    });
+  if (!payload.ok) {
+    profileError.textContent = say(payload.message || "Try again");
+    return;
+  }
+  if (profileKind === "email") {
+    emailStep = "code";
+    document.querySelector("#profile-code-row").hidden = false;
+    document.querySelector("#profile-code").focus();
+    const hint = document.querySelector("#profile-mail-hint");
+    hint.hidden = false;
+    hint.textContent = payload.preview ? t("mailPreview").replace("{n}", payload.preview) : t("mailSent");
+    document.querySelector("#profile-save").textContent = t("bindMail");
+    profileError.textContent = "";
+    return;
+  }
+  showUser(payload.profile);
+  closeProfile();
+}
+
+document.querySelector("#lang-btn").addEventListener("click", () => {
+  lang = lang === "zh" ? "en" : "zh";
+  localStorage.setItem("horse-lang", lang);
+  applyLang();
+});
+document.querySelector("#avatar").addEventListener("click", (event) => {
+  event.stopPropagation();
+  userMenu.hidden = !userMenu.hidden;
+  document.querySelector("#avatar").setAttribute("aria-expanded", userMenu.hidden ? "false" : "true");
+});
+userMenu.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.id === "menu-sound") {
+    soundOn = !soundOn;
+    localStorage.setItem("horse-sound", soundOn ? "on" : "off");
+    if (soundOn) unlockWinSounds();
+    applySound();
+    return;
+  }
+  if (button.id === "menu-invite" || button.id === "menu-checkin") {
+    openBonus(button.id === "menu-invite" ? "invite" : "checkin");
+    return;
+  }
+  if (button.id === "menu-rules") {
+    openRules();
+    return;
+  }
+  if (button.id === "menu-logout") {
+    logout();
+    return;
+  }
+  if (button.dataset.kind) openProfile(button.dataset.kind);
+});
+document.addEventListener("click", (event) => {
+  if (!document.querySelector("#auth-user").contains(event.target)) closeMenu();
+});
+const RULE_ROWS = [
+  ["3, 4, 5", "679", "67.9%"],
+  ["8, 10, 20", "240", "24.0%"],
+  ["30", "28", "2.8%"],
+  ["60", "13", "1.3%"],
+  ["80", "12", "1.2%"],
+  ["100", "9", "0.9%"],
+  ["125", "7", "0.7%"],
+  ["175", "5", "0.5%"],
+  ["250", "4", "0.4%"],
+  ["500", "2", "0.2%"],
+  ["1000", "1", "0.1%"],
+];
+const rulesMask = document.querySelector("#rules-mask");
+
+function paintRules() {
+  document.querySelector("#rules-title").textContent = t("rulesTitle");
+  const rows = RULE_ROWS.map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
+  document.querySelector("#rules-body").innerHTML = `
+    <p>${t("rulesPlay")}</p>
+    <p>${t("rulesDraw")}</p>
+    <p>${t("rulesPay")}</p>
+    <table>
+      <thead><tr><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function openRules() {
+  closeMenu();
+  paintRules();
+  rulesMask.hidden = false;
+}
+
+function closeRules() {
+  rulesMask.hidden = true;
+}
+
+document.querySelector("#rules-close").addEventListener("click", closeRules);
+rulesMask.addEventListener("click", (event) => {
+  if (event.target === rulesMask) closeRules();
+});
+document.querySelector("#bonus-cancel").addEventListener("click", closeBonus);
+bonusMask.addEventListener("click", (event) => {
+  if (event.target === bonusMask) closeBonus();
+});
+bonusForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (bonusKind === "invite") {
+    const code = document.querySelector("#bonus-code").textContent;
+    try {
+      await navigator.clipboard.writeText(code);
+      document.querySelector("#bonus-error").textContent = t("copied");
+    } catch (error) {
+      document.querySelector("#bonus-error").textContent = code;
+    }
+    return;
+  }
+  const token = sessionStorage.getItem(TOKEN_KEY) || "";
+  const payload = await authPost("/api/checkin", { token });
+  if (!payload.ok) {
+    document.querySelector("#bonus-error").textContent = say(payload.message || "Try again");
+    if (payload.profile) showUser(payload.profile);
+    return;
+  }
+  showUser(payload.profile);
+  document.querySelector("#bonus-text").textContent = t("checkinDone");
+  document.querySelector("#bonus-go").hidden = true;
+  document.querySelector("#bonus-error").textContent = "";
+});
+document.querySelector("#profile-cancel").addEventListener("click", closeProfile);
+profileMask.addEventListener("click", (event) => {
+  if (event.target === profileMask) closeProfile();
+});
+profileForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  saveProfile();
+});
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (authMode === "recover") {
+    const payload = await authPost("/api/recover", { email: authForm.recoverEmail.value });
+    if (!payload.ok) {
+      authError.textContent = say(payload.message || "Try again");
+      return;
+    }
+    const note = document.querySelector("#recover-note");
+    note.hidden = false;
+    note.textContent = payload.preview
+      ? t("recoverPreview").replace("{name}", payload.preview.name).replace("{password}", payload.preview.password)
+      : t("recoverSent");
+    authError.textContent = "";
+    return;
+  }
+  const payload = await authPost(authMode === "register" ? "/api/register" : "/api/login", {
+    name: authForm.name.value,
+    password: authForm.password.value,
+    invite: authMode === "register" ? authForm.invite.value : "",
+  });
+  if (!payload.ok) {
+    authError.textContent = say(payload.message || "Try again");
+    return;
+  }
+  sessionStorage.setItem(TOKEN_KEY, payload.token);
+  showUser(payload.profile || payload.name);
+  closeAuth();
+});
+
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = t("title");
+  document.querySelector("#lang-label").textContent = lang === "zh" ? "中文" : "EN";
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  filmEl.alt = t("title");
+  if (!authMask.hidden) {
+    const err = authError.textContent;
+    setAuthMode(authMode);
+    authError.textContent = say(err);
+  }
+  if (!profileMask.hidden) {
+    const kept = profileInput.value;
+    const err = profileError.textContent;
+    openProfile(profileKind);
+    profileInput.value = kept;
+    profileError.textContent = say(err);
+  }
+  if (!bonusMask.hidden) openBonus(bonusKind);
+  if (!rulesMask.hidden) paintRules();
+  if (state) {
+    calloutEl.dataset.mode = "";
+    lastSig = "";
+    render();
+    showFinish();
+  }
+  applySound();
+}
+
+function applySound() {
+  const button = document.querySelector("#menu-sound");
+  button.classList.toggle("is-off", !soundOn);
+  button.setAttribute("aria-checked", soundOn ? "true" : "false");
+  if (!soundOn) {
+    gallop.pause();
+    stopWinSounds();
+    clearCoinHits();
+    return;
+  }
+  if (state && state.phase === "race" && state.remain > 0.35) gallop.play().catch(() => {});
+}
+
+applyLang();
+
+const savedToken = sessionStorage.getItem(TOKEN_KEY);
+if (savedToken) {
+  authPost("/api/me", { token: savedToken }).then((payload) => {
+    if (payload.ok) showUser(payload.profile || payload.name);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  });
+}

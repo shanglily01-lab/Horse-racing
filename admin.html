@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>赛马后台</title>
+  <style>
+    :root {
+      --night: #10161c;
+      --panel: #172430;
+      --line: #2d4c60;
+      --paper: #f3ecdf;
+      --muted: #9eb4c3;
+      --gold: #e6b400;
+      --gold-2: #8a6400;
+      --ink: #2a2114;
+      --bad: #ff8aa0;
+      --ok: #8fd6a8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: var(--paper); background: var(--night); font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    h1, h2, p { margin: 0; }
+    .login[hidden], .app[hidden] { display: none; }
+    .login {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .card {
+      width: min(380px, 100%);
+      padding: 28px 24px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+    }
+    .card h1 { font-size: 28px; letter-spacing: 0.12em; }
+    .card p { margin-top: 8px; color: var(--muted); }
+    label { display: block; margin-top: 16px; color: var(--muted); font-size: 13px; }
+    input, select {
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #0d1822;
+    }
+    .gold, .ghost, .bad {
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 700;
+    }
+    .gold { border: 1px solid #c99600; background: linear-gradient(180deg, #ffe56a, var(--gold)); color: var(--ink); box-shadow: 0 3px 0 var(--gold-2); }
+    .gold:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--gold-2); }
+    .ghost, .bad { background: transparent; }
+    .ghost { border: 1px solid var(--line); color: var(--paper); }
+    .bad { border: 1px solid #8d3a48; color: var(--bad); }
+    .card .gold { width: 100%; margin-top: 18px; padding: 12px; }
+    .error { min-height: 1.2em; margin-top: 10px; color: var(--bad); font-size: 14px; }
+    .app { display: grid; grid-template-columns: 210px 1fr; min-height: 100vh; }
+    aside { padding: 22px 14px; background: #121c26; border-right: 1px solid var(--line); }
+    aside h1 { font-size: 20px; letter-spacing: 0.14em; }
+    nav { display: flex; flex-direction: column; gap: 6px; margin-top: 22px; }
+    nav button { text-align: left; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--paper); }
+    nav button.on, nav button:hover { background: #213646; color: #ffe56a; }
+    main { padding: 22px 26px 40px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    header h2 { font-size: 22px; letter-spacing: 0.08em; }
+    .tools { display: flex; gap: 8px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+    .stat { min-width: 120px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+    .stat b { display: block; margin-top: 4px; font-size: 22px; }
+    .stat span { color: var(--muted); font-size: 13px; }
+    .panel { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    .row label { margin: 0; flex: 1; min-width: 140px; }
+    .row button { flex: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #243846; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 650; font-size: 12px; letter-spacing: 0.06em; }
+    tr.pick { background: rgba(230, 180, 0, 0.08); }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #243846; font-size: 12px; }
+    .tag.wait { color: #ffe56a; }
+    .tag.ok { color: var(--ok); }
+    .tag.no { color: var(--bad); }
+    .split { display: grid; grid-template-columns: 240px 1fr; gap: 14px; }
+    .people { display: flex; flex-direction: column; gap: 4px; max-height: 640px; overflow: auto; }
+    .people button { text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; }
+    .people button.on, .people button:hover { background: #213646; }
+    .detail { display: grid; gap: 8px; }
+    .detail p { color: var(--muted); }
+    .detail b { color: var(--paper); font-weight: 650; }
+    .note { margin-top: 8px; color: var(--muted); font-size: 13px; }
+    .mask { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); }
+    .mask[hidden] { display: none; }
+    .sheet { width: min(380px, calc(100% - 32px)); }
+    @media (max-width: 800px) {
+      .app { grid-template-columns: 1fr; }
+      .split { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); }
+      main { min-width: 0; padding: 16px 12px 28px; }
+      header { flex-wrap: wrap; }
+      nav { flex-direction: row; flex-wrap: wrap; }
+      #view { overflow-x: auto; }
+      table { min-width: 560px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="login" id="login-view">
+    <form class="card" id="login-form">
+      <h1>赛马后台</h1>
+      <p>注册用户、充值、提现、签到和邀请。</p>
+      <label>账号<input name="name" autocomplete="username" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" id="login-error"></p>
+      <button class="gold" type="submit">进入</button>
+    </form>
+  </div>
+  <div class="app" id="app" hidden>
+    <aside>
+      <h1>赛马后台</h1>
+      <nav>
+        <button type="button" data-view="users">注册用户</button>
+        <button type="button" data-view="manage">管理用户</button>
+        <button type="button" data-view="deposits">用户充值</button>
+        <button type="button" data-view="payouts">提现</button>
+        <button type="button" data-view="checkins">每日签到</button>
+        <button type="button" data-view="invites">邀请用户</button>
+        <button type="button" data-view="visits">访问统计</button>
+      </nav>
+    </aside>
+    <main>
+      <header>
+        <h2 id="title">注册用户</h2>
+        <div class="tools">
+          <button type="button" class="ghost" id="password-open">修改密码</button>
+          <button type="button" class="ghost" id="logout">退出</button>
+        </div>
+      </header>
+      <div id="view"></div>
+    </main>
+  </div>
+  <div class="mask" id="password-mask" hidden>
+    <form class="card sheet" id="password-form">
+      <h2>修改密码</h2>
+      <label>原密码<input name="old" type="password" required></label>
+      <label>新密码<input name="password" type="password" minlength="4" maxlength="32" required></label>
+      <p class="error" id="password-error"></p>
+      <div class="tools" style="margin-top:16px;justify-content:flex-end">
+        <button type="button" class="ghost" id="password-cancel">取消</button>
+        <button type="submit" class="gold">保存</button>
+      </div>
+    </form>
+  </div>
+  <script>
+    const KEY = "horse-admin";
+    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计" };
+    const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
+    let token = sessionStorage.getItem(KEY) || "";
+    let view = "users";
+    let users = [];
+    let picked = "";
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    }
+    function when(ts) {
+      if (!ts) return "—";
+      const date = new Date(ts * 1000);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
+    }
+    function channel(id) { return CHANNELS[id] || id || "—"; }
+    function tag(status) {
+      const text = { pending: "待处理", paid: "已完成", rejected: "已驳回" }[status] || status;
+      const kind = status === "paid" ? "ok" : (status === "rejected" ? "no" : "wait");
+      return `<span class="tag ${kind}">${text}</span>`;
+    }
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ token }, body || {})),
+      });
+      const payload = await response.json();
+      if (payload.message === "请重新登录") showLogin();
+      return payload;
+    }
+    function showLogin() {
+      token = "";
+      sessionStorage.removeItem(KEY);
+      document.querySelector("#app").hidden = true;
+      document.querySelector("#login-view").hidden = false;
+    }
+    function showApp() {
+      document.querySelector("#login-view").hidden = true;
+      document.querySelector("#app").hidden = false;
+      openView(view);
+    }
+    async function loadUsers() {
+      const payload = await api("/api/admin/users");
+      users = payload.rows || [];
+      if (!users.some((user) => user.name === picked)) picked = users[0] ? users[0].name : "";
+      return payload;
+    }
+
+    async function openView(next) {
+      view = next;
+      document.querySelector("#title").textContent = TITLES[next];
+      document.querySelectorAll("nav button").forEach((button) => button.classList.toggle("on", button.dataset.view === next));
+      const root = document.querySelector("#view");
+      root.innerHTML = "";
+      if (next === "users") await paintUsers(root);
+      else if (next === "manage") await paintManage(root);
+      else if (next === "deposits") await paintDeposits(root);
+      else if (next === "payouts") await paintPayouts(root);
+      else if (next === "checkins") await paintCheckins(root);
+      else if (next === "invites") await paintInvites(root);
+      else await paintVisits(root);
+    }
+
+    async function paintUsers(root) {
+      await loadUsers();
+      const coins = users.reduce((sum, user) => sum + user.coins, 0);
+      const blocked = users.filter((user) => user.blocked).length;
+      root.innerHTML = `
+        <div class="stats">
+          <div class="stat"><span>注册用户</span><b>${users.length}</b></div>
+          <div class="stat"><span>停用</span><b>${blocked}</b></div>
+          <div class="stat"><span>金币合计</span><b>${coins}</b></div>
+        </div>
+        <div class="panel"><table>
+          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>状态</th></tr></thead>
+          <tbody>${users.map((user) => `<tr>
+            <td>${esc(user.name)}</td><td>${esc(user.nickname || "—")}</td><td>${esc(user.email || "—")}</td>
+            <td>${user.coins}</td><td>${esc(user.invitedBy || "—")}</td><td>${user.invites}</td><td>${esc(user.checkin || "—")}</td>
+            <td>${user.blocked ? '<span class="tag no">停用</span>' : '<span class="tag ok">正常</span>'}</td>
+          </tr>`).join("") || `<tr><td colspan="8">还没有注册用户</td></tr>`}
+          </tbody>
+        </table></div>`;
+    }
+
+    async function paintManage(root) {
+      await loadUsers();
+      const user = users.find((item) => item.name === picked);
+      root.innerHTML = `
+        <div class="split">
+          <div class="panel">
+            <input id="find" placeholder="搜索账号或昵称">
+            <div class="people" id="people"></div>
+          </div>
+          <div class="panel" id="detail"></div>
+        </div>`;
+      const find = root.querySelector("#find");
+      find.addEventListener("input", () => paintPeople(root, find.value));
+      paintPeople(root, "");
+      paintDetail(root, user);
+    }
+    function paintPeople(root, query) {
+      const text = query.trim().toLowerCase();
+      const list = users.filter((user) => !text || user.name.toLowerCase().includes(text) || (user.nickname || "").toLowerCase().includes(text));
+      root.querySelector("#people").innerHTML = list.map((user) =>
+        `<button type="button" data-name="${esc(user.name)}" class="${user.name === picked ? "on" : ""}">${esc(user.name)}${user.blocked ? " · 停用" : ""}</button>`
+      ).join("") || `<p class="note">没有匹配的用户</p>`;
+      root.querySelectorAll("#people button").forEach((button) => {
+        button.addEventListener("click", () => {
+          picked = button.dataset.name;
+          paintPeople(root, findValue(root));
+          paintDetail(root, users.find((user) => user.name === picked));
+        });
+      });
+    }
+    function findValue(root) { return root.querySelector("#find").value; }
+    function paintDetail(root, user) {
+      const box = root.querySelector("#detail");
+      if (!user) {
+        box.innerHTML = `<p class="note">还没有注册用户</p>`;
+        return;
+      }
+      box.innerHTML = `
+        <div class="detail">
+          <h2>${esc(user.name)}</h2>
+          <p>昵称 <b>${esc(user.nickname || "—")}</b></p>
+          <p>邮箱 <b>${esc(user.email || "未绑定")}</b></p>
+          <p>波场地址 <b>${esc(user.tron || "未保存")}</b></p>
+          <p>邀请人 <b>${esc(user.invitedBy || "—")}</b> · 已邀请 <b>${user.invites}</b> 人</p>
+          <p>最近签到 <b>${esc(user.checkin || "—")}</b></p>
+          <p>状态 <b>${user.blocked ? "停用" : "正常"}</b></p>
+        </div>
+        <div class="row" style="margin-top:16px">
+          <label>金币<input id="coins" inputmode="numeric" value="${user.coins}"></label>
+          <button type="button" class="gold" id="save-coins">保存金币</button>
+          <button type="button" class="${user.blocked ? "ghost" : "bad"}" id="toggle-block">${user.blocked ? "启用" : "停用"}</button>
+        </div>
+        <p class="error" id="manage-error"></p>
+        <p class="note">停用后不能登录。如果这个人正在桌上，钱包会立刻和账号分开。</p>`;
+      box.querySelector("#save-coins").addEventListener("click", async () => {
+        const coins = Number(box.querySelector("#coins").value);
+        const payload = await api("/api/admin/user", { name: user.name, coins });
+        box.querySelector("#manage-error").textContent = payload.ok ? "已保存" : (payload.message || "没保存");
+        if (payload.ok) await refreshManage(root);
+      });
+      box.querySelector("#toggle-block").addEventListener("click", async () => {
+        const next = !user.blocked;
+        if (next && !window.confirm(`停用 ${user.name}？`)) return;
+        const payload = await api("/api/admin/user", { name: user.name, blocked: next });
+        box.querySelector("#manage-error").textContent = payload.ok ? "已更新" : (payload.message || "没更新");
+        if (payload.ok) await refreshManage(root);
+      });
+    }
+    async function refreshManage(root) {
+      await loadUsers();
+      paintPeople(root, findValue(root));
+      paintDetail(root, users.find((user) => user.name === picked));
+    }
+
+    async function paintDeposits(root) {
+      await loadUsers();
+      const payload = await api("/api/admin/deposits");
+      const rows = payload.rows || [];
+      const pending = rows.filter((row) => row.status === "pending").length;
+      root.innerHTML = `
+        <div class="stats"><div class="stat"><span>充值单</span><b>${rows.length}</b></div><div class="stat"><span>待到账</span><b>${pending}</b></div></div>
+        <form class="panel row" id="credit-form">
+          <label>用户<select name="name">${users.map((user) => `<option>${esc(user.name)}</option>`).join("")}</select></label>
+          <label>金额（元）<input name="yuan" inputmode="numeric" value="10" required></label>
+          <label>渠道<select name="channel"><option value="manual">手工</option><option value="alipay">支付宝</option><option value="wechat">微信</option><option value="usdt">USDT</option></select></label>
+          <button class="gold" type="submit">入账</button>
+        </form>
+        <p class="note">1 元 = 10 金币。入账后马上加上，并记一笔已完成的充值。</p>
+        <p class="error" id="deposit-error"></p>
+        <div class="panel"><table>
+          <thead><tr><th>单号</th><th>用户</th><th>金额</th><th>金币</th><th>渠道</th><th>状态</th><th>时间</th><th></th></tr></thead>
+          <tbody>${rows.map((row) => `<tr>
+            <td>${esc(row.id)}</td><td>${esc(row.user)}</td><td>¥${row.yuan}</td><td>${row.coins}</td>
+            <td>${esc(channel(row.channel))}</td><td>${tag(row.status === "pending" ? "pending" : "paid")}</td><td>${when(row.created)}</td>
+            <td>${row.status === "pending" ? `<button type="button" class="ghost" data-id="${esc(row.id)}">确认到账</button>` : ""}</td>
+          </tr>`).join("") || `<tr><td colspan="8">还没有充值</td></tr>`}
+          </tbody>
+        </table></div>`;
+      root.querySelector("#credit-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = new FormData(event.target);
+        const payload = await api("/api/admin/deposit", { action: "create", name: data.get("name"), yuan: Number(data.get("yuan")), channel: data.get("channel") });
+        if (!payload.ok) {
+          root.querySelector("#deposit-error").textContent = payload.message || "没入账";
+          return;
+        }
+        await paintDeposits(root);
+      });
+      root.querySelectorAll("[data-id]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          if (!window.confirm("确认这笔充值已经到账？")) return;
+          const payload = await api("/api/admin/deposit", { action: "confirm", id: button.dataset.id });
+          if (!payload.ok) root.querySelector("#deposit-error").textContent = payload.message || "没确认";
+          else await paintDeposits(root);
+        });
+      });
+    }
+
+    async function paintPayouts(root) {
+      const payload = await api("/api/admin/payouts");
+      const rows = payload.rows || [];
+      const pending = rows.filter((row) => row.status === "pending").length;
+      root.innerHTML = `
+        <div class="stats"><div class="stat"><span>提现单</span><b>${rows.length}</b></div><div class="stat"><span>待打款</span><b>${pending}</b></div></div>
+        <p class="note">金币提交时已经扣掉。1 元 = 10 金币，1 U = 7 元。驳回会把金币退回。</p>
+        <p class="error" id="payout-error"></p>
+        <div class="panel"><table>
+          <thead><tr><th>单号</th><th>用户</th><th>金币</th><th>USDT</th><th>波场地址</th><th>状态</th><th>时间</th><th></th></tr></thead>
+          <tbody>${rows.map((row) => `<tr>
+            <td>${esc(row.id)}</td><td>${esc(row.user)}</td><td>${row.coins}</td><td>${esc(row.usdt)}</td><td>${esc(row.address)}</td>
+            <td>${tag(row.status)}</td><td>${when(row.created)}</td>
+            <td>${row.status === "pending" ? `<button type="button" class="ghost" data-act="done" data-id="${esc(row.id)}">已打款</button> <button type="button" class="bad" data-act="reject" data-id="${esc(row.id)}">驳回</button>` : ""}</td>
+          </tr>`).join("") || `<tr><td colspan="8">还没有提现</td></tr>`}
+          </tbody>
+        </table></div>`;
+      root.querySelectorAll("[data-act]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const reject = button.dataset.act === "reject";
+          if (!window.confirm(reject ? "驳回并把金币退回？" : "标记为已经打款？")) return;
+          const payload = await api("/api/admin/payout", { id: button.dataset.id, action: button.dataset.act });
+          if (!payload.ok) root.querySelector("#payout-error").textContent = payload.message || "没处理";
+          else await paintPayouts(root);
+        });
+      });
+    }
+
+    async function paintCheckins(root) {
+      const payload = await api("/api/admin/checkins");
+      const rows = payload.rows || [];
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const count = rows.filter((row) => row.date === today).length;
+      root.innerHTML = `
+        <div class="stats"><div class="stat"><span>签到记录</span><b>${rows.length}</b></div><div class="stat"><span>今天</span><b>${count}</b></div></div>
+        <p class="note">每天一次，领取 100 金币。更早的签到只保留最近一次日期。</p>
+        <div class="panel"><table>
+          <thead><tr><th>用户</th><th>日期</th><th>金币</th><th>时间</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr><td>${esc(row.user)}</td><td>${esc(row.date)}</td><td>+${row.coins}</td><td>${when(row.time)}</td></tr>`).join("") || `<tr><td colspan="4">还没有签到</td></tr>`}</tbody>
+        </table></div>`;
+    }
+
+    async function paintVisits(root, day) {
+      const payload = await api("/api/admin/visits", { date: day || "" });
+      if (!payload.ok) {
+        root.innerHTML = `<p class="error">${esc(payload.message || "没有读到访问记录")}</p>`;
+        return;
+      }
+      const regions = (payload.regions || []).map((item) => `${esc(item.name)} ${item.views}`).join(" · ") || "—";
+      const devices = (payload.devices || []).map((item) => `${esc(item.name)} ${item.views}`).join(" · ") || "—";
+      const days = payload.days || [];
+      const rows = payload.rows || [];
+      root.innerHTML = `
+        <div class="stats">
+          <div class="stat"><span>${esc(payload.date)} 访问</span><b>${payload.views || 0}</b></div>
+          <div class="stat"><span>独立 IP</span><b>${payload.ips || 0}</b></div>
+          <div class="stat"><span>地区</span><b>${(payload.regions || []).length}</b></div>
+        </div>
+        <p class="note">只统计打开赛马页面，刷新一次算一次。游戏里的状态轮询不算。这台电脑自己打开时，IP 是 127.0.0.1，地区是本机。公网 IP 会解析到国家、省和城市。</p>
+        <p class="note">地区：${regions}</p>
+        <p class="note">设备：${devices}</p>
+        <div class="panel"><table>
+          <thead><tr><th>日期</th><th>访问次数</th><th>独立 IP</th><th></th></tr></thead>
+          <tbody>${days.map((item) => `<tr class="${item.date === payload.date ? "pick" : ""}">
+            <td>${esc(item.date)}</td><td>${item.views}</td><td>${item.ips}</td>
+            <td><button type="button" class="ghost" data-day="${esc(item.date)}">查看</button></td>
+          </tr>`).join("")}</tbody>
+        </table></div>
+        <div class="panel"><table>
+          <thead><tr><th>IP</th><th>地区</th><th>设备</th><th>次数</th><th>首次</th><th>最后</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr>
+            <td>${esc(row.ip)}</td><td>${esc(row.region)}</td><td>${esc(row.device)}</td><td>${row.count}</td><td>${when(row.first)}</td><td>${when(row.last)}</td>
+          </tr>`).join("") || `<tr><td colspan="6">这一天还没有访问</td></tr>`}</tbody>
+        </table></div>`;
+      root.querySelectorAll("[data-day]").forEach((button) => {
+        button.addEventListener("click", () => paintVisits(root, button.dataset.day));
+      });
+    }
+
+    async function paintInvites(root) {
+      const payload = await api("/api/admin/invites");
+      const rows = payload.rows || [];
+      root.innerHTML = `
+        <div class="stats"><div class="stat"><span>邀请记录</span><b>${rows.length}</b></div></div>
+        <p class="note">好友注册时填上邀请码就算成功，邀请人得 200 金币。被邀请的人只拿注册的 500。邀请码就是邀请人的账号。</p>
+        <div class="panel"><table>
+          <thead><tr><th>新用户</th><th>邀请人</th><th>邀请人得到</th><th>时间</th></tr></thead>
+          <tbody>${rows.map((row) => `<tr><td>${esc(row.user)}</td><td>${esc(row.host)}</td><td>${row.coins}</td><td>${when(row.time)}</td></tr>`).join("") || `<tr><td colspan="4">还没有邀请</td></tr>`}</tbody>
+        </table></div>`;
+    }
+
+    document.querySelector("#login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const response = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: data.get("name"), password: data.get("password") }),
+      });
+      const payload = await response.json();
+      if (!payload.ok) {
+        document.querySelector("#login-error").textContent = payload.message || "进不去";
+        return;
+      }
+      token = payload.token;
+      sessionStorage.setItem(KEY, token);
+      showApp();
+    });
+    document.querySelector("#logout").addEventListener("click", async () => {
+      await api("/api/admin/logout");
+      showLogin();
+    });
+    document.querySelectorAll("nav button").forEach((button) => {
+      button.addEventListener("click", () => openView(button.dataset.view));
+    });
+    document.querySelector("#password-open").addEventListener("click", () => {
+      document.querySelector("#password-error").textContent = "";
+      document.querySelector("#password-mask").hidden = false;
+    });
+    document.querySelector("#password-cancel").addEventListener("click", () => {
+      document.querySelector("#password-mask").hidden = true;
+    });
+    document.querySelector("#password-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const payload = await api("/api/admin/password", { old: data.get("old"), password: data.get("password") });
+      const error = document.querySelector("#password-error");
+      if (!payload.ok) {
+        error.textContent = payload.message || "没改成";
+        return;
+      }
+      error.textContent = "";
+      event.target.reset();
+      document.querySelector("#password-mask").hidden = true;
+    });
+    if (token) showApp();
+  </script>
+</body>
+</html>
