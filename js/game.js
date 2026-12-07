@@ -566,9 +566,13 @@ function escapeHtml(text) {
 
 function paintBanner() {
   const el = document.querySelector("#win-banner");
-  const wins = ((state && state.feed) || []).filter((row) => row.won > 0).concat(((state && state.recent) || []).filter((row) => row.won > 0));
+  const feed = ((state && state.feed) || []).filter((row) => row.won > 0);
+  const latestRound = feed.reduce((max, row) => Math.max(max, row.round || 0), 0);
+  const crowd = latestRound ? feed.filter((row) => (row.round || 0) === latestRound) : feed;
+  const mineRace = ((state && state.recent) || [])[0];
+  const wins = crowd.concat(mineRace && mineRace.won > 0 ? [mineRace] : []);
   const name = (profile && (profile.display || profile.name)) || t("someone");
-  const sig = `${lang}|${name}|${wins.map((row) => `${row.code}:${row.won}`).join(",")}`;
+  const sig = `${lang}|${name}|${wins.map((row) => `${row.name || ""}:${row.won}`).join(",")}`;
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   el.hidden = false;
@@ -576,8 +580,14 @@ function paintBanner() {
     el.innerHTML = "";
     return;
   }
-  let rows = wins.slice();
-  while (rows.length < 8) rows = rows.concat(wins);
+  const seen = new Set();
+  const rows = [];
+  wins.forEach((row) => {
+    const who = row.name || name;
+    if (seen.has(who)) return;
+    seen.add(who);
+    rows.push(row);
+  });
   const mineName = profile && (profile.display || profile.name) || "";
   const html = rows.map((row, index) => {
     const mark = cheer(row.won, index);
@@ -587,6 +597,9 @@ function paintBanner() {
     return `<span class="hit hit-${mark.tier}${mine}"><span class="icons">${mark.icons}</span><span class="words">${escapeHtml(text)}</span></span>`;
   }).join("");
   el.innerHTML = `<span class="ticker"><span class="lane">${html}</span><span class="lane">${html}</span></span>`;
+  const ticker = el.querySelector(".ticker");
+  const distance = ticker.scrollWidth / 2;
+  ticker.style.animationDuration = `${Math.max(8, Math.round(distance / 90))}s`;
 }
 
 function paintBoard() {
@@ -597,8 +610,7 @@ function paintBoard() {
     const rows = ROW_SIZES.map((size, row) => {
       const cells = state.board.slice(cursor, cursor + size).map((cell) => {
         const mine = seat().bets[cell.code] || 0;
-        const crowd = crowdOn(cell.code);
-        return `<td class="${cellClass(cell)}" data-key="${cell.code}">${cell.odds}${mine ? `<i>${mine}</i>` : ""}${crowd ? `<em>${crowd}</em>` : ""}</td>`;
+        return `<td class="${cellClass(cell)}" data-key="${cell.code}">${cell.odds}${mine ? `<i>${mine}</i>` : ""}</td>`;
       }).join("");
       cursor += size;
       return `<tr><td class="row-no"><span>${row + 1}</span></td>${cells}</tr>`;
@@ -631,34 +643,14 @@ function paintBoard() {
     } else if (badge) {
       badge.remove();
     }
-    paintCrowd(td, crowdOn(cell.code));
+    const crowdBadge = td.querySelector("em");
+    if (crowdBadge) crowdBadge.remove();
   });
   const oddsEl = boardEl.querySelector(".odds");
   const betEl = boardEl.querySelector(".bet");
   if (oddsEl) oddsEl.textContent = t("oddsMark");
   if (betEl) betEl.textContent = t("betMark");
   paintStake();
-}
-
-function crowdOn(code) {
-  let total = 0;
-  (state.seats || []).slice(1).forEach((seatRow) => {
-    total += seatRow.bets[code] || 0;
-  });
-  return total;
-}
-
-function paintCrowd(td, amount) {
-  let badge = td.querySelector("em");
-  if (amount) {
-    if (!badge) {
-      badge = document.createElement("em");
-      td.appendChild(badge);
-    }
-    if (badge.textContent !== String(amount)) badge.textContent = String(amount);
-  } else if (badge) {
-    badge.remove();
-  }
 }
 
 function paintStake() {

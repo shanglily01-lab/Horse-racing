@@ -458,7 +458,7 @@ h1 {
   align-items: center;
   height: 44px;
   width: max-content;
-  animation: banner-run 28s linear 2 forwards;
+  animation: banner-run 12s linear 1 forwards;
 }
 .win-banner .lane { display: flex; align-items: center; flex: none; height: 44px; }
 .win-banner .hit {
@@ -689,9 +689,9 @@ h1 {
 }
 .board td.active { background: linear-gradient(180deg, #1c92ff 0%, #045cb8 100%); }
 .board td.win { box-shadow: inset 0 0 0 2px #ffe500; }
-.board td i,
-.board td em {
+.board td i {
   position: absolute;
+  right: 6px;
   bottom: 5px;
   color: #ff4b93;
   font-style: normal;
@@ -699,8 +699,6 @@ h1 {
   font-weight: 700;
   line-height: 1;
 }
-.board td i { right: 6px; }
-.board td em { left: 4px; font-size: 11px; color: #ff9ec8; }
 .board .grid .marks {
   position: absolute;
   left: 66%;
@@ -895,9 +893,7 @@ h1 {
   .board td { height: 46px; }
   .board td.row-no { width: 28px; }
   .board td.row-no span { font-size: 15px; }
-  .board td i, .board td em { bottom: 3px; font-size: 11px; }
-  .board td i { right: 3px; }
-  .board td em { left: 2px; }
+  .board td i { right: 3px; bottom: 3px; font-size: 11px; }
   #stake-btn {
     left: auto;
     right: 4px;

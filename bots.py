@@ -5,7 +5,6 @@ import threading
 
 import accounts
 
-STAKE = 100
 PICK = 5
 # Same ticket weights as the draw. Low odds are chosen more often.
 POOL = ((3, 290), (4, 220), (5, 169), (8, 112), (10, 86), (20, 42))
@@ -48,20 +47,26 @@ def _pick_odds(count):
 
 def _deal(table, payload):
     global _played_round, _seat_bots
-    ready = [bot for bot in accounts.bot_roster() if bot["coins"] >= STAKE * 3]
+    ready = [bot for bot in accounts.bot_roster() if bot["coins"] >= bot["stake"] * 3]
     random.shuffle(ready)
     chosen = ready[:PICK]
+    if len(chosen) == PICK and len({bot["stake"] for bot in chosen}) == 1:
+        for other in ready[PICK:]:
+            if other["stake"] != chosen[0]["stake"]:
+                chosen[-1] = other
+                break
     code_by_odds = {cell["odds"]: cell["code"] for cell in payload["board"]}
     seated = {}
     for seat_id, bot in enumerate(chosen, start=2):
         coins = bot["coins"]
+        stake = bot["stake"]
         table.set_medals(seat_id, coins)
-        count = random.randint(3, min(6, coins // STAKE))
+        count = random.randint(3, min(6, coins // stake))
         for odds in _pick_odds(count):
             code = code_by_odds.get(odds)
             if code:
-                table.bet(seat_id, code, STAKE)
-        seated[seat_id] = bot["name"]
+                table.bet(seat_id, code, stake)
+        seated[seat_id] = {"name": bot["name"], "nick": bot.get("nickname") or bot["name"]}
     _seat_bots = seated
     _played_round = payload["round"]
 
@@ -71,14 +76,16 @@ def _save(payload):
     winner = payload.get("winner") or {}
     code = winner.get("code")
     odds = int(winner.get("odds") or 0)
+    winners = []
     for seat in payload["seats"]:
-        name = _seat_bots.get(seat["id"])
-        if not name:
+        who = _seat_bots.get(seat["id"])
+        if not who:
             continue
-        accounts.set_bot_coins(name, seat["medals"])
+        accounts.set_bot_coins(who["name"], seat["medals"])
         if payload["phase"] == "result" and code:
             won = int(seat["bets"].get(code, 0) or 0) * odds
             if won > 0:
-                _feed.insert(0, {"name": name, "won": won})
-    del _feed[10:]
+                winners.append({"name": who["nick"], "won": won, "round": payload["round"]})
+    if payload["phase"] == "result":
+        _feed[:] = winners
     _seat_bots = {}

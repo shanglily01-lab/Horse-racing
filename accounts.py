@@ -616,8 +616,71 @@ def _ensure_admin():
     return record
 
 
-BOT_COUNT = 60
 BOT_COINS = 10000
+STAKES = (1, 2, 3, 5, 10)
+# Account name, then the name shown on the win banner. No numbered house labels.
+PEOPLE = (
+    ("linxiao", "Lin Xiao"),
+    ("zhoukai", "Zhou Kai"),
+    ("suwan", "Su Wan"),
+    ("helei", "He Lei"),
+    ("chenyinuo", "Chen Yinuo"),
+    ("wudi", "Wu Di"),
+    ("zhaoxin", "Zhao Xin"),
+    ("sunhao", "Sun Hao"),
+    ("zhengqi", "Zheng Qi"),
+    ("majie", "Ma Jie"),
+    ("liuyan", "Liu Yan"),
+    ("xujing", "Xu Jing"),
+    ("gaofei", "Gao Fei"),
+    ("dengli", "Deng Li"),
+    ("caiwen", "Cai Wen"),
+    ("panhao", "Pan Hao"),
+    ("fengyu", "Feng Yu"),
+    ("luwei", "Lu Wei"),
+    ("tangmin", "Tang Min"),
+    ("hanxue", "Han Xue"),
+    ("caojun", "Cao Jun"),
+    ("pengying", "Peng Ying"),
+    ("yuanbo", "Yuan Bo"),
+    ("jiangnan", "Jiang Nan"),
+    ("weiling", "Wei Ling"),
+    ("xielei", "Xie Lei"),
+    ("songjia", "Song Jia"),
+    ("luoyan", "Luo Yan"),
+    ("fangyuan", "Fang Yuan"),
+    ("shilei", "Shi Lei"),
+    ("yaowen", "Yao Wen"),
+    ("tanjing", "Tan Jing"),
+    ("mengyao", "Meng Yao"),
+    ("qinlang", "Qin Lang"),
+    ("baijie", "Bai Jie"),
+    ("cuitao", "Cui Tao"),
+    ("renhui", "Ren Hui"),
+    ("duanhao", "Duan Hao"),
+    ("xiangyu", "Xiang Yu"),
+    ("kangli", "Kang Li"),
+    ("shenyan", "Shen Yan"),
+    ("peijie", "Pei Jie"),
+    ("gongmin", "Gong Min"),
+    ("wanqing", "Wan Qing"),
+    ("yifan", "Yi Fan"),
+    ("chaoran", "Chao Ran"),
+    ("wangyutong", "Wang Yutong"),
+    ("limuyan", "Li Muyan"),
+    ("zhangke", "Zhang Ke"),
+    ("yangfan", "Yang Fan"),
+    ("miachen", "Mia"),
+    ("leozhao", "Leo"),
+    ("amyliu", "Amy"),
+    ("ninafeng", "Nina"),
+    ("ericguo", "Eric"),
+    ("lilygao", "Lily"),
+    ("tomxu", "Tom"),
+    ("sophiwu", "Sophie"),
+    ("davidhe", "David"),
+    ("akai", "Akai"),
+)
 
 
 def ensure_bots():
@@ -625,23 +688,39 @@ def ensure_bots():
     with _lock:
         users = _load()
         changed = False
-        for number in range(1, BOT_COUNT + 1):
-            name = f"bot{number:02d}"
-            if name in users:
-                if not users[name].get("bot"):
-                    users[name]["bot"] = True
+        for index, (name, nick) in enumerate(PEOPLE):
+            key = name.lower()
+            legacy = f"bot{index + 1:02d}"
+            stake = STAKES[index % len(STAKES)]
+            if legacy in users and key not in users:
+                user = users.pop(legacy)
+                user["name"] = name
+                user["nickname"] = nick
+                user["bot"] = True
+                user["stake"] = stake
+                users[key] = user
+                changed = True
+                continue
+            if key in users and users[key].get("bot"):
+                user = users[key]
+                if user.get("nickname") != nick or user.get("name") != name or user.get("stake") != stake:
+                    user["name"] = name
+                    user["nickname"] = nick
+                    user["stake"] = stake
                     changed = True
                 continue
+            if key in users or legacy in users:
+                continue
             salt = secrets.token_hex(16)
-            users[name] = {
+            users[key] = {
                 "name": name,
                 "salt": salt,
                 "hash": _hash(secrets.token_hex(16), salt),
-                "nickname": name,
-                "avatar": (number % 20) + 1,
+                "nickname": nick,
+                "avatar": (index % 20) + 1,
                 "email": "",
                 "coins": BOT_COINS,
-                "stake": 100,
+                "stake": stake,
                 "checkin": "",
                 "created": int(time.time()),
                 "bot": True,
@@ -657,7 +736,11 @@ def bot_roster():
         rows = []
         for user in users.values():
             if user.get("bot"):
-                rows.append({"name": user["name"], "coins": int(user.get("coins") or 0)})
+                nick = user.get("nickname") or user["name"]
+                stake = int(user.get("stake") or 1)
+                if stake not in STAKES:
+                    stake = 1
+                rows.append({"name": user["name"], "nickname": nick, "coins": int(user.get("coins") or 0), "stake": stake})
         return rows
 
 
