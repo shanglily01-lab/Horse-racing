@@ -6,6 +6,8 @@ const TEXT = {
     haveAccount: "Already have an account", cancel: "CANCEL", save: "SAVE",
     clear: "CLEAR", start: "START", next: "NEXT", claim: "Claim 500", coins: "COINS:",
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
+    changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
+    remember: "Remember password",
     logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND",
     deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
     inviteCode: "INVITE CODE", inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
@@ -16,6 +18,8 @@ const TEXT = {
     bannerWon: "{name} won {n}", someone: "Someone",
     phaseBet: "Bet", phaseRace: "Running", phaseResult: "Result",
     race: "Race {n}",
+    table: "Table {n}",
+    kicked: "This account was signed in somewhere else.",
     mailSent: "Code sent. The mail may land in spam. Check the spam folder.",
     mailPreview: "No mail server on this machine. Your code is {n}",
     amount: "AMOUNT", payMethod: "PAY WITH",
@@ -45,6 +49,8 @@ const TEXT = {
     haveAccount: "已有账号", cancel: "取消", save: "保存",
     clear: "撤回", start: "开跑", next: "下一场", claim: "领取 500", coins: "金币:",
     nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
+    changePassword: "修改密码", currentPassword: "当前密码", newPassword: "新密码", confirmPassword: "再输入一次",
+    remember: "记住密码",
     logout: "登出", language: "语言", sound: "音效",
     deposit: "充值", withdraw: "提现", invite: "邀请好友", checkin: "每日签到", rules: "玩法规则", close: "关闭",
     inviteCode: "邀请码", inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
@@ -55,6 +61,8 @@ const TEXT = {
     bannerWon: "{name} 赢得 {n}", someone: "有人",
     phaseBet: "下注", phaseRace: "开跑", phaseResult: "结算",
     race: "第 {n} 场",
+    table: "{n}号桌",
+    kicked: "用户账号已在别处登录",
     mailSent: "验证码已发出。邮件有可能发到垃圾邮箱，请到垃圾邮箱里找。",
     mailPreview: "本机还没配发信，验证码是 {n}",
     amount: "金额", payMethod: "支付方式",
@@ -84,6 +92,8 @@ const MESSAGES = {
   "Use 4 to 32 characters": "密码请用 4 到 32 位",
   "That name is taken": "这个名字已被占用",
   "Name or password is wrong": "名字或密码不对",
+  "Current password is wrong": "当前密码不对",
+  "The two passwords do not match": "两次输入的新密码不一样",
   "This account is blocked": "这个账号已停用",
   "Use 1 to 16 characters": "昵称请用 1 到 16 位，不要空格",
   "Pick an avatar": "请选一个头像",
@@ -204,27 +214,48 @@ let audioRound = 0;
 let winRound = 0;
 let flashRound = 0;
 let serial = 0;
+let stateGen = 0;
 let lastSig = "";
 
 function seat() {
   return state.seats[0];
 }
 
+function clientToken() {
+  return sessionStorage.getItem("horse-token") || "";
+}
+
+function clientId() {
+  let id = sessionStorage.getItem("horse-client");
+  if (!id) {
+    const raw = window.crypto && crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(16) + Math.random().toString(16).slice(2));
+    id = raw.replace(/-/g, "");
+    sessionStorage.setItem("horse-client", id);
+  }
+  return id;
+}
+
 async function post(url, body) {
   const mine = ++serial;
+  stateGen += 1;
+  const payloadBody = Object.assign({}, body || {});
+  if (!payloadBody.token) payloadBody.token = clientToken();
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}),
+    headers: { "Content-Type": "application/json", "X-Token": payloadBody.token, "X-Client": clientId() },
+    body: JSON.stringify(payloadBody),
   });
   const payload = await response.json();
   if (mine !== serial) return;
+  if (kickAside(payload, payloadBody.token)) return;
   note = payload.message || "";
   apply(payload.state);
 }
 
 function apply(next) {
   const previous = state;
+  rememberRace(next);
+  next.recent = readRecent();
   state = next;
   syncFilm();
   showFinish();
@@ -245,7 +276,7 @@ function apply(next) {
       playFlash();
     }
   }
-  if (next.phase !== "race" || !soundOn) gallop.pause();
+  if (next.phase !== "race" || !soundOn || atFinish()) gallop.pause();
 }
 
 function myWinAmount() {
@@ -256,6 +287,8 @@ function myWinAmount() {
 
 function atFinish() {
   if (!state || !state.winner) return false;
+  const key = `${state.table || 1}:${state.round}:${state.winner.code}`;
+  if (filmHold === key) return true;
   if (state.phase === "result") return true;
   return state.phase === "race" && state.remain <= 0.35;
 }
@@ -445,16 +478,91 @@ function playWinFx(amount) {
   winSounds.fireworksB.play().catch(() => {});
 }
 
+const FILM_MS = {
+  "1-2": 26130, "1-3": 25740, "1-4": 26130, "1-5": 25870, "1-6": 26000,
+  "2-3": 25480, "2-4": 26000, "2-5": 25480, "2-6": 26260,
+  "3-4": 26260, "3-5": 24120, "3-6": 24480,
+  "4-5": 25610, "4-6": 26000, "5-6": 25740,
+};
+let filmHold = "";
+let filmTimer = 0;
+
+function filmKey() {
+  const code = state && state.winner && state.winner.code;
+  return `${(state && state.table) || 1}:${state && state.round}:${code || ""}`;
+}
+
+function holdFinish() {
+  if (!state || !state.winner || state.phase === "bet") return;
+  filmHold = filmKey();
+  syncFilm();
+  showFinish();
+  gallop.pause();
+}
+
 function syncFilm() {
+  if (!state) return;
+  const code = state.winner && state.winner.code;
+  const key = filmKey();
+  if (state.phase === "bet") {
+    filmHold = "";
+    window.clearTimeout(filmTimer);
+  }
+  const pinned = filmHold === key && code;
   let file = "gate.png";
-  if (state.winner && state.phase === "race" && state.remain > 0.35) {
-    file = `${state.winner.code}.gif`;
-  } else if (state.winner) {
-    file = `${state.winner.code}-end.png`;
+  if (!pinned && state.phase === "race" && code && state.remain > 0.35) {
+    file = `${code}.gif`;
+  } else if (code && state.phase !== "bet") {
+    file = `${code}-end.png`;
+    filmHold = key;
   }
   if (filmEl.dataset.file === file) return;
   filmEl.dataset.file = file;
   filmEl.src = `assets/races/${file}`;
+  if (!file.endsWith(".gif")) return;
+  window.clearTimeout(filmTimer);
+  const wait = Math.max(0, (FILM_MS[code] || 26000) - 120);
+  filmTimer = window.setTimeout(() => {
+    if (!state || state.phase === "bet" || filmKey() !== key) return;
+    holdFinish();
+  }, wait);
+}
+
+function recentKey() {
+  const name = profile && profile.name;
+  return name ? String(name).toLowerCase() : "";
+}
+
+function readRecent() {
+  const key = recentKey();
+  if (!key) return [];
+  try {
+    const all = JSON.parse(localStorage.getItem("horse-recent") || "{}");
+    const rows = all[key];
+    return Array.isArray(rows) ? rows.slice(0, 10) : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function rememberRace(next) {
+  const key = recentKey();
+  if (!key || !next || !next.winner || (next.phase !== "race" && next.phase !== "result")) return;
+  const id = `${next.table || 1}-${next.round}`;
+  let all = {};
+  try {
+    all = JSON.parse(localStorage.getItem("horse-recent") || "{}");
+  } catch (error) {
+    all = {};
+  }
+  const rows = Array.isArray(all[key]) ? all[key] : [];
+  if (rows.some((row) => row.id === id)) return;
+  const bets = (next.seats && next.seats[0] && next.seats[0].bets) || {};
+  const bet = Object.keys(bets).reduce((sum, code) => sum + (Number(bets[code]) || 0), 0);
+  const won = (Number(bets[next.winner.code]) || 0) * (Number(next.winner.odds) || 0);
+  rows.unshift({ id, code: next.winner.code, odds: next.winner.odds, bet, won });
+  all[key] = rows.slice(0, 10);
+  localStorage.setItem("horse-recent", JSON.stringify(all));
 }
 
 function renderRecent() {
@@ -499,7 +607,7 @@ function setCallout() {
 }
 
 function render() {
-  document.querySelector("#race-no").textContent = fill("race", state.round);
+  document.querySelector("#race-no").textContent = fill("table", state.table || 1) + " · " + fill("race", state.round);
   document.querySelector("#phase-label").textContent = t(state.phase === "bet" ? "phaseBet" : state.phase === "race" ? "phaseRace" : "phaseResult");
   setCallout();
 
@@ -517,10 +625,12 @@ function render() {
 }
 
 async function refresh() {
-  const mine = serial;
-  const response = await fetch("/api/state");
+  const mine = ++stateGen;
+  const token = clientToken();
+  const response = await fetch("/api/state", { headers: { "X-Token": token, "X-Client": clientId() } });
   const next = await response.json();
-  if (mine !== serial) return;
+  if (mine !== stateGen) return;
+  if (kickAside(next, token)) return;
   apply(next);
 }
 
@@ -693,7 +803,7 @@ const authTitle = document.querySelector("#auth-title");
 const authError = document.querySelector("#auth-error");
 const authSubmit = document.querySelector("#auth-submit");
 let authMode = "login";
-let stake = 1;
+let stake = 2;
 let profile = null;
 const userMenu = document.querySelector("#user-menu");
 const profileMask = document.querySelector("#profile-mask");
@@ -810,14 +920,19 @@ document.querySelector("#withdraw-qr").addEventListener("change", async (event) 
 function showUser(next) {
   const name = !next ? "" : (typeof next === "string" ? next : (next.display || next.name || ""));
   profile = next && typeof next === "object" ? next : null;
-  stake = profile && profile.stake ? profile.stake : 1;
+  stake = profile && profile.stake ? profile.stake : 2;
   document.querySelector("#auth-guest").hidden = Boolean(name);
   document.querySelector("#auth-user").hidden = !name;
   document.querySelector("#user-name").textContent = name;
   document.querySelector("#avatar").setAttribute("aria-label", name || "Account");
   paintAvatar(profile && profile.avatar);
   if (!name) userMenu.hidden = true;
-  if (state) paintBanner();
+  if (state) {
+    rememberRace(state);
+    state.recent = readRecent();
+    paintBanner();
+    renderRecent();
+  }
   paintStake();
 }
 
@@ -842,19 +957,63 @@ function setAuthMode(mode) {
   document.querySelector("#auth-account-hint").classList.toggle("is-back", recover);
   document.querySelector("#auth-switch").textContent = recover ? t("backLogin") : (mode === "register" ? t("login") : t("register"));
   document.querySelector("#invite-row").hidden = mode !== "register";
+  document.querySelector("#remember-row").hidden = mode !== "login";
   authError.textContent = "";
   authForm.password.autocomplete = mode === "register" ? "new-password" : "current-password";
+}
+
+function rememberedLogin() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("horse-login") || "null");
+    if (!saved || !saved.name || !saved.password) return null;
+    return { name: String(saved.name), password: String(saved.password) };
+  } catch (error) {
+    return null;
+  }
+}
+
+function storeLogin(name, password, remember) {
+  if (!remember) {
+    localStorage.removeItem("horse-login");
+    return;
+  }
+  localStorage.setItem("horse-login", JSON.stringify({ name: String(name || ""), password: String(password || "") }));
 }
 
 function openAuth(mode) {
   setAuthMode(mode);
   authForm.reset();
+  const box = document.querySelector("#remember-password");
+  const saved = mode === "login" ? rememberedLogin() : null;
+  if (saved) {
+    authForm.name.value = saved.name;
+    authForm.password.value = saved.password;
+    box.checked = true;
+  } else {
+    box.checked = false;
+  }
   authMask.hidden = false;
   (mode === "recover" ? authForm.recoverEmail : authForm.name).focus();
 }
 
 function closeAuth() {
   authMask.hidden = true;
+}
+
+function kickAside(payload, token) {
+  if (!payload || !payload.kicked) return false;
+  const current = sessionStorage.getItem(TOKEN_KEY) || "";
+  if (token && token === current) {
+    sessionStorage.removeItem(TOKEN_KEY);
+    closeMenu();
+    closeProfile();
+    closeBonus();
+    closeRules();
+    closeAuth();
+    showUser("");
+    document.querySelector("#kick-mask").hidden = false;
+  }
+  return true;
 }
 
 async function authPost(url, body) {
@@ -864,7 +1023,9 @@ async function authPost(url, body) {
     body: JSON.stringify(body || {}),
   });
   try {
-    return await response.json();
+    const payload = await response.json();
+    kickAside(payload, (body && body.token) || "");
+    return payload;
   } catch (error) {
     return { ok: false, message: "Try again" };
   }
@@ -872,10 +1033,24 @@ async function authPost(url, body) {
 
 document.querySelector("#login").addEventListener("click", () => openAuth("login"));
 document.querySelector("#auth-switch").addEventListener("click", () => {
-  setAuthMode(authMode === "recover" ? "login" : (authMode === "register" ? "login" : "register"));
+  const next = authMode === "recover" ? "login" : (authMode === "register" ? "login" : "register");
+  const saved = rememberedLogin();
+  const carried = saved && authForm.name.value === saved.name && authForm.password.value === saved.password;
+  setAuthMode(next);
+  if (next === "login" && saved && !authForm.name.value) {
+    authForm.name.value = saved.name;
+    authForm.password.value = saved.password;
+    document.querySelector("#remember-password").checked = true;
+  } else if (next !== "login" && carried) {
+    authForm.name.value = "";
+    authForm.password.value = "";
+  }
 });
 document.querySelector("#auth-recover").addEventListener("click", () => setAuthMode("recover"));
 document.querySelector("#auth-cancel").addEventListener("click", closeAuth);
+document.querySelector("#kick-close").addEventListener("click", () => {
+  document.querySelector("#kick-mask").hidden = true;
+});
 authMask.addEventListener("click", (event) => {
   if (event.target === authMask) closeAuth();
 });
@@ -903,7 +1078,8 @@ function openProfile(kind) {
     email: [t("email"), t("email"), profile && profile.email || ""],
     deposit: [t("deposit"), t("coins").replace(":", ""), ""],
     withdraw: [t("withdraw"), t("coins").replace(":", ""), ""],
-    stake: [t("stake"), t("perTap"), String(stake || 1)],
+    stake: [t("stake"), t("perTap"), String(stake || 2)],
+    password: [t("changePassword"), "", ""],
   };
   const [title, label, value] = titles[kind];
   const cash = kind === "deposit" || kind === "withdraw";
@@ -918,8 +1094,15 @@ function openProfile(kind) {
   document.querySelector("#deposit-box").hidden = kind !== "deposit";
   document.querySelector("#deposit-usdt").hidden = true;
   document.querySelector("#withdraw-box").hidden = kind !== "withdraw";
-  document.querySelector("#profile-label").hidden = kind === "deposit" || kind === "withdraw";
-  profileInput.required = kind !== "deposit" && kind !== "withdraw";
+  document.querySelector("#profile-label").hidden = kind === "deposit" || kind === "withdraw" || kind === "password";
+  profileInput.required = kind !== "deposit" && kind !== "withdraw" && kind !== "password";
+  const passwordBox = document.querySelector("#password-box");
+  passwordBox.hidden = kind !== "password";
+  ["#password-old", "#password-new", "#password-again"].forEach((sel) => {
+    const field = document.querySelector(sel);
+    field.required = kind === "password";
+    if (kind === "password") field.value = "";
+  });
   if (kind === "withdraw") {
     document.querySelector("#withdraw-amount").value = "";
     document.querySelector("#withdraw-address").value = profile && profile.tron || "";
@@ -947,6 +1130,7 @@ function openProfile(kind) {
   profileMask.hidden = false;
   if (kind === "deposit") document.querySelector("#deposit-amounts button").focus();
   else if (kind === "withdraw") document.querySelector("#withdraw-amount").focus();
+  else if (kind === "password") document.querySelector("#password-old").focus();
   else profileInput.focus();
 }
 
@@ -1026,6 +1210,28 @@ async function saveProfile() {
       return;
     }
     note.textContent = t("payTip");
+    return;
+  }
+  if (profileKind === "password") {
+    const oldPass = document.querySelector("#password-old").value;
+    const newPass = document.querySelector("#password-new").value;
+    const again = document.querySelector("#password-again").value;
+    if (newPass !== again) {
+      profileError.textContent = say("The two passwords do not match");
+      return;
+    }
+    const payload = await authPost("/api/profile", { token, kind: "password", old: oldPass, value: newPass });
+    if (!payload.ok) {
+      profileError.textContent = say(payload.message || "Try again");
+      return;
+    }
+    const saved = rememberedLogin();
+    const account = profile && profile.name;
+    if (saved && account && saved.name.toLowerCase() === String(account).toLowerCase()) {
+      storeLogin(account, newPass, true);
+    }
+    showUser(payload.profile);
+    closeProfile();
     return;
   }
   if (profileKind === "withdraw") {
@@ -1213,6 +1419,9 @@ authForm.addEventListener("submit", async (event) => {
     authError.textContent = say(payload.message || "Try again");
     return;
   }
+  if (authMode === "login") {
+    storeLogin(authForm.name.value, authForm.password.value, document.querySelector("#remember-password").checked);
+  }
   sessionStorage.setItem(TOKEN_KEY, payload.token);
   showUser(payload.profile || payload.name);
   closeAuth();
@@ -1234,8 +1443,14 @@ function applyLang() {
   if (!profileMask.hidden) {
     const kept = profileInput.value;
     const err = profileError.textContent;
+    const oldPass = document.querySelector("#password-old").value;
+    const newPass = document.querySelector("#password-new").value;
+    const again = document.querySelector("#password-again").value;
     openProfile(profileKind);
     profileInput.value = kept;
+    document.querySelector("#password-old").value = oldPass;
+    document.querySelector("#password-new").value = newPass;
+    document.querySelector("#password-again").value = again;
     profileError.textContent = say(err);
   }
   if (!bonusMask.hidden) openBonus(bonusKind);
@@ -1259,7 +1474,7 @@ function applySound() {
     clearCoinHits();
     return;
   }
-  if (state && state.phase === "race" && state.remain > 0.35) gallop.play().catch(() => {});
+  if (state && state.phase === "race" && state.remain > 0.35 && !atFinish()) gallop.play().catch(() => {});
 }
 
 applyLang();
@@ -1267,6 +1482,7 @@ applyLang();
 const savedToken = sessionStorage.getItem(TOKEN_KEY);
 if (savedToken) {
   authPost("/api/me", { token: savedToken }).then((payload) => {
+    if (payload.kicked) return;
     if (payload.ok) showUser(payload.profile || payload.name);
     else sessionStorage.removeItem(TOKEN_KEY);
   });

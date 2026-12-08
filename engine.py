@@ -1,10 +1,11 @@
 """Race rules taken from HorseCore, without the mutable odds table or the idle gaps."""
 
-import json
 import random
 import threading
 import time
 from pathlib import Path
+
+import db
 
 # Same cells, same order as HorseCore.horscode.
 CODES = (
@@ -59,8 +60,8 @@ RECENT_FILE = Path(__file__).resolve().parent / "data" / "recent.json"
 
 def load_recent():
     try:
-        rows = json.loads(RECENT_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        rows = db.load_recent(RECENT_FILE)
+    except (OSError, ValueError, RuntimeError):
         return []
     if not isinstance(rows, list):
         return []
@@ -78,8 +79,7 @@ def load_recent():
 
 
 def save_recent(rows):
-    RECENT_FILE.parent.mkdir(exist_ok=True)
-    RECENT_FILE.write_text(json.dumps(rows), encoding="utf-8")
+    db.save_recent(rows)
 
 
 def draw_odds():
@@ -101,8 +101,9 @@ def fresh_board():
 
 
 class Table:
-    def __init__(self):
+    def __init__(self, persist_recent=True):
         self.lock = threading.Lock()
+        self.persist_recent = persist_recent
         self.seats = [
             {"id": seat, "medals": START_MEDALS, "bets": {}}
             for seat in range(1, SEAT_COUNT + 1)
@@ -112,7 +113,7 @@ class Table:
         self.board = []
         self.winner = None
         self.lines = []
-        self.recent = load_recent()
+        self.recent = load_recent() if persist_recent else []
         self.bet_ends = 0.0
         self.race_ends = 0.0
         self.result_ends = 0.0
@@ -143,7 +144,8 @@ class Table:
         code = CODES[index]
         self.winner = {"index": index, "code": code, "odds": rolled}
         self.phase = "race"
-        self.race_ends = time.monotonic() + FILM_FRAMES[code] * FRAME_MS / 1000
+        delay = 120 if code in ("3-5", "3-6") else FRAME_MS
+        self.race_ends = time.monotonic() + FILM_FRAMES[code] * delay / 1000
 
     def _finish(self):
         code = self.winner["code"]
@@ -168,7 +170,8 @@ class Table:
             "won": player["won"],
         })
         del self.recent[10:]
-        save_recent(self.recent)
+        if self.persist_recent:
+            save_recent(self.recent)
         self.phase = "result"
         self.result_ends = time.monotonic() + RESULT_SECONDS
 

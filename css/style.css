@@ -225,7 +225,8 @@ button.horse-head[aria-expanded="true"] {
 #invite-row[hidden], #profile-code-row[hidden], #profile-mail-hint[hidden],
 #name-row[hidden], #password-row[hidden], #recover-row[hidden], #recover-email-row[hidden],
 #recover-note[hidden], #profile-mail-note[hidden], #profile-label[hidden],
-#deposit-box[hidden], #deposit-usdt[hidden], #withdraw-box[hidden] { display: none; }
+#deposit-box[hidden], #deposit-usdt[hidden], #withdraw-box[hidden],
+#password-box[hidden], #remember-row[hidden] { display: none; }
 .sheet label.save-row {
   display: flex;
   align-items: center;
@@ -257,6 +258,7 @@ button.horse-head[aria-expanded="true"] {
 #deposit-usdt { text-align: center; }
 #deposit-copy { margin-top: 8px; }
 .sheet-note { margin-top: 10px; color: #c5d7e4; font-size: 13px; line-height: 1.5; text-align: center; }
+.kick-copy { margin: 8px 0 4px; color: #fff; text-align: center; font-size: 16px; line-height: 1.6; letter-spacing: 0.04em; }
 #bonus-text { margin-top: 10px; color: #8fb4c8; font-size: 13px; line-height: 1.5; text-align: center; }
 .rules p { margin: 0 0 8px; color: #d5e4ee; font-size: 13px; line-height: 1.55; text-align: left; }
 .rules table { width: 100%; margin: 4px 0 10px; border-collapse: collapse; font-size: 13px; }

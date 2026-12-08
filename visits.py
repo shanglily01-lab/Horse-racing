@@ -8,6 +8,8 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
+import db
+
 ROOT = Path(__file__).resolve().parent
 VISITS = ROOT / "data" / "visits.json"
 GEO = ROOT / "data" / "geo.json"
@@ -164,14 +166,16 @@ def _trim(days):
 
 
 def _load(path, fallback):
-    if not path.exists():
-        return json.loads(json.dumps(fallback))
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+        if path == VISITS:
+            return db.load_visits(path)
+        return db.load_geo(path)
+    except (OSError, ValueError, RuntimeError):
         return json.loads(json.dumps(fallback))
 
 
 def _save(path, payload):
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    if path == VISITS:
+        db.save_visits(payload)
+    else:
+        db.save_geo(payload)

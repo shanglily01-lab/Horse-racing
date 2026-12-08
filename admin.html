@@ -69,6 +69,7 @@
     main { padding: 22px 26px 40px; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
     header h2 { font-size: 22px; letter-spacing: 0.08em; }
+    .online { color: var(--gold); font-size: 14px; font-weight: 700; letter-spacing: 0.04em; }
     .tools { display: flex; gap: 8px; }
     .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
     .stat { min-width: 120px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
@@ -136,6 +137,7 @@
     <main>
       <header>
         <h2 id="title">注册用户</h2>
+        <div class="online" id="online"></div>
         <div class="tools">
           <button type="button" class="ghost" id="password-open">修改密码</button>
           <button type="button" class="ghost" id="logout">退出</button>
@@ -195,12 +197,22 @@
       sessionStorage.removeItem(KEY);
       document.querySelector("#app").hidden = true;
       document.querySelector("#login-view").hidden = false;
+      document.querySelector("#online").textContent = "";
     }
     function showApp() {
       document.querySelector("#login-view").hidden = true;
       document.querySelector("#app").hidden = false;
       openView(view);
+      refreshOnline();
     }
+    async function refreshOnline() {
+      if (!token || document.querySelector("#app").hidden) return;
+      const payload = await api("/api/admin/online");
+      if (!payload.ok) return;
+      const tables = (payload.tables || []).map((row) => `${row.id}号桌 ${row.online}人`).join(" · ");
+      document.querySelector("#online").textContent = `在线 ${payload.online} 人 · 每桌 ${payload.cap} · ${tables}`;
+    }
+    setInterval(refreshOnline, 2000);
     async function loadUsers() {
       const payload = await api("/api/admin/users");
       users = payload.rows || [];
