@@ -224,7 +224,7 @@ button.horse-head[aria-expanded="true"] {
 .sheet label { display: block; margin-top: 10px; color: #8fb4c8; font-size: 12px; letter-spacing: 0.08em; }
 #invite-row[hidden], #profile-code-row[hidden], #profile-mail-hint[hidden],
 #name-row[hidden], #password-row[hidden], #recover-row[hidden], #recover-email-row[hidden],
-#recover-note[hidden], #profile-mail-note[hidden], #profile-label[hidden],
+#recover-note[hidden], #profile-mail-note[hidden], #stake-note[hidden], #profile-label[hidden],
 #deposit-box[hidden], #deposit-usdt[hidden], #withdraw-box[hidden],
 #password-box[hidden], #remember-row[hidden] { display: none; }
 .sheet label.save-row {

@@ -40,6 +40,8 @@ def bet(key, code, amount, table, table_id):
         return "That bet is not allowed"
     with _lock:
         slip = _slip(key, table_id)
+        if slip["medals"] <= 0 or slip["medals"] < amount:
+            return "Not enough coins"
         have = slip["bets"].get(code, 0)
         if have >= CELL_CAP:
             return "1000 coins max on one cell"

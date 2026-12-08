@@ -66,7 +66,7 @@ def report(day=""):
     with _lock:
         days = dict((_load(VISITS, {}).get("days") or {}))
     summary = []
-    for offset in range(13, -1, -1):
+    for offset in range(14):
         key = (date.today() - timedelta(days=offset)).isoformat()
         bucket = days.get(key) or {}
         views = sum(int(item.get("count") or 0) for item in bucket.values())
@@ -89,7 +89,7 @@ def report(day=""):
         })
         regions[place] = regions.get(place, 0) + count
         devices[name] = devices.get(name, 0) + count
-    rows.sort(key=lambda item: (-item["count"], item["ip"]))
+    rows.sort(key=lambda item: (-item["last"], -item["first"], item["ip"]))
     return {
         "today": today,
         "date": chosen,

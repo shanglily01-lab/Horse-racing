@@ -13,6 +13,7 @@ const TEXT = {
     inviteCode: "INVITE CODE", inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
     checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
+    stakeHint: "Bet size: 1–300",
     last10: "LAST 10 ODDS", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
     bannerWon: "{name} won {n}", someone: "Someone",
@@ -56,6 +57,7 @@ const TEXT = {
     inviteCode: "邀请码", inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
     copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
     checkinDone: "今天已经签过了", checkinBtn: "签到", perTap: "每次金币",
+    stakeHint: "单次下注设置：1～300",
     last10: "近 10 场", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
     bannerWon: "{name} 赢得 {n}", someone: "有人",
@@ -114,9 +116,9 @@ const MESSAGES = {
   "Send a code first": "请先发送验证码",
   "That code expired": "验证码已过期",
   "That email is not bound": "这个邮箱还没绑定账号",
-  "Bet 1 to 1000 coins": "单次下注请填 1 到 1000",
+  "Bet 1 to 300 coins": "单次下注请填 1 到 300",
   "Enter a coin amount": "请填写金币数量",
-  "Not enough coins": "金币不够",
+  "Not enough coins": "金币数量不足",
   "Log in again": "请重新登录",
   "That action is not allowed": "这个操作不行",
   "Betting is closed": "已经封盘",
@@ -779,6 +781,12 @@ boardEl.addEventListener("click", (event) => {
   }
   const cell = event.target.closest("td[data-key]");
   if (!cell || !state || state.phase !== "bet") return;
+  const purse = seat().medals || 0;
+  if (purse <= 0 || purse < stake) {
+    note = "Not enough coins";
+    noteEl.textContent = say(note);
+    return;
+  }
   playBetDing();
   post("/api/bet", { seat: seat().id, code: cell.dataset.key, amount: stake });
 });
@@ -803,7 +811,7 @@ const authTitle = document.querySelector("#auth-title");
 const authError = document.querySelector("#auth-error");
 const authSubmit = document.querySelector("#auth-submit");
 let authMode = "login";
-let stake = 2;
+let stake = 5;
 let profile = null;
 const userMenu = document.querySelector("#user-menu");
 const profileMask = document.querySelector("#profile-mask");
@@ -920,7 +928,7 @@ document.querySelector("#withdraw-qr").addEventListener("change", async (event) 
 function showUser(next) {
   const name = !next ? "" : (typeof next === "string" ? next : (next.display || next.name || ""));
   profile = next && typeof next === "object" ? next : null;
-  stake = profile && profile.stake ? profile.stake : 2;
+  stake = profile && profile.stake ? profile.stake : 5;
   document.querySelector("#auth-guest").hidden = Boolean(name);
   document.querySelector("#auth-user").hidden = !name;
   document.querySelector("#user-name").textContent = name;
@@ -1078,7 +1086,7 @@ function openProfile(kind) {
     email: [t("email"), t("email"), profile && profile.email || ""],
     deposit: [t("deposit"), t("coins").replace(":", ""), ""],
     withdraw: [t("withdraw"), t("coins").replace(":", ""), ""],
-    stake: [t("stake"), t("perTap"), String(stake || 2)],
+    stake: [t("stake"), t("perTap"), String(stake || 5)],
     password: [t("changePassword"), "", ""],
   };
   const [title, label, value] = titles[kind];
@@ -1090,6 +1098,9 @@ function openProfile(kind) {
   const mailNote = document.querySelector("#profile-mail-note");
   mailNote.hidden = kind !== "email";
   mailNote.textContent = kind === "email" ? t("mailNeed") : "";
+  const stakeNote = document.querySelector("#stake-note");
+  stakeNote.hidden = kind !== "stake";
+  stakeNote.textContent = kind === "stake" ? t("stakeHint") : "";
   document.querySelector("#avatar-pick-wrap").hidden = kind !== "nickname";
   document.querySelector("#deposit-box").hidden = kind !== "deposit";
   document.querySelector("#deposit-usdt").hidden = true;

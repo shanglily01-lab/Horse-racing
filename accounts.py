@@ -102,7 +102,7 @@ def register(name, password, invite=""):
             "avatar": 1,
             "email": "",
             "coins": START_COINS,
-            "stake": 2,
+            "stake": 5,
             "checkin": "",
             "created": int(time.time()),
         }
@@ -168,7 +168,7 @@ def _ready(user):
     user.setdefault("avatar", 1)
     user.setdefault("email", "")
     user.setdefault("coins", 1000)
-    user.setdefault("stake", 2)
+    user.setdefault("stake", 5)
     user.setdefault("checkin", "")
     return user
 
@@ -181,7 +181,7 @@ def _public(user):
         "avatar": int(user.get("avatar") or 1),
         "email": user.get("email") or "",
         "coins": user.get("coins", 1000),
-        "stake": user.get("stake", 2),
+        "stake": user.get("stake", 5),
         "display": nick or user["name"],
         "code": user["name"],
         "checked": user.get("checkin") == _today(),
@@ -436,8 +436,8 @@ def recover(email):
 
 
 def set_stake(token, stake):
-    if type(stake) is not int or not 1 <= stake <= 1000:
-        return "Bet 1 to 1000 coins", None
+    if type(stake) is not int or not 1 <= stake <= 300:
+        return "Bet 1 to 300 coins", None
     with _lock:
         users, user, message = _active_user(token)
         if message:
