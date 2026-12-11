@@ -152,6 +152,7 @@ function fill(key, value) {
 
 const boardEl = document.querySelector("#board");
 const filmEl = document.querySelector("#film");
+const stillEl = document.querySelector("#film-still");
 const gallop = new Audio("assets/races/run.mp3");
 const coinHit = new Audio("assets/races/coin-hit.wav");
 coinHit.preload = "auto";
@@ -504,6 +505,29 @@ function holdFinish() {
   gallop.pause();
 }
 
+function endFile(code) {
+  return `assets/races/${code}-end.png`;
+}
+
+function prepareStill(code) {
+  const file = endFile(code);
+  if (stillEl.dataset.file === file) return;
+  stillEl.dataset.file = file;
+  stillEl.dataset.ready = "";
+  stillEl.onload = () => {
+    if (stillEl.dataset.file !== file) return;
+    stillEl.dataset.ready = "1";
+    if (filmHold && filmHold === filmKey() && state && state.phase !== "bet") stillEl.hidden = false;
+  };
+  stillEl.src = file;
+  if (stillEl.complete && stillEl.naturalWidth) stillEl.dataset.ready = "1";
+}
+
+function showStill(code) {
+  prepareStill(code);
+  if (stillEl.dataset.ready === "1" && stillEl.dataset.file === endFile(code)) stillEl.hidden = false;
+}
+
 function syncFilm() {
   if (!state) return;
   const code = state.winner && state.winner.code;
@@ -511,25 +535,39 @@ function syncFilm() {
   if (state.phase === "bet") {
     filmHold = "";
     window.clearTimeout(filmTimer);
+    filmEl.onload = null;
+    if (filmEl.dataset.file !== "gate.png") {
+      filmEl.dataset.file = "gate.png";
+      filmEl.onload = () => {
+        if (filmEl.dataset.file === "gate.png") stillEl.hidden = true;
+      };
+      filmEl.src = "assets/races/gate.png";
+      if (filmEl.complete && filmEl.currentSrc.endsWith("gate.png")) stillEl.hidden = true;
+    } else {
+      stillEl.hidden = true;
+    }
+    return;
   }
   const pinned = filmHold === key && code;
-  let file = "gate.png";
   if (!pinned && state.phase === "race" && code && state.remain > 0.35) {
-    file = `${code}.gif`;
-  } else if (code && state.phase !== "bet") {
-    file = `${code}-end.png`;
-    filmHold = key;
+    prepareStill(code);
+    const file = `${code}.gif`;
+    if (filmEl.dataset.file === file) return;
+    stillEl.hidden = true;
+    filmEl.onload = null;
+    filmEl.dataset.file = file;
+    filmEl.src = `assets/races/${file}`;
+    window.clearTimeout(filmTimer);
+    const wait = Math.max(0, (FILM_MS[code] || 26000) - 200);
+    filmTimer = window.setTimeout(() => {
+      if (!state || state.phase === "bet" || filmKey() !== key) return;
+      holdFinish();
+    }, wait);
+    return;
   }
-  if (filmEl.dataset.file === file) return;
-  filmEl.dataset.file = file;
-  filmEl.src = `assets/races/${file}`;
-  if (!file.endsWith(".gif")) return;
-  window.clearTimeout(filmTimer);
-  const wait = Math.max(0, (FILM_MS[code] || 26000) - 120);
-  filmTimer = window.setTimeout(() => {
-    if (!state || state.phase === "bet" || filmKey() !== key) return;
-    holdFinish();
-  }, wait);
+  if (!code) return;
+  filmHold = key;
+  showStill(code);
 }
 
 function recentKey() {

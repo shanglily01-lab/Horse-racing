@@ -350,6 +350,13 @@ h1 {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
+.film-still {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.film-still[hidden] { display: none; }
 .finish-win {
   position: absolute;
   left: min(calc(50% + 100px), 74%);
