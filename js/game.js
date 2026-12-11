@@ -489,6 +489,38 @@ const FILM_MS = {
   "3-4": 26260, "3-5": 24120, "3-6": 24480,
   "4-5": 25610, "4-6": 26000, "5-6": 25740,
 };
+const filmBlob = {};
+
+function preloadFilms() {
+  if (preloadFilms.started) return;
+  preloadFilms.started = true;
+  const codes = Object.keys(FILM_MS);
+  let cursor = 0;
+  function pump() {
+    if (cursor >= codes.length) return;
+    const code = codes[cursor];
+    cursor += 1;
+    fetch(`assets/races/${code}.gif`).then((res) => {
+      if (!res.ok) throw new Error("film");
+      return res.blob();
+    }).then((blob) => {
+      const url = URL.createObjectURL(blob);
+      filmBlob[code] = url;
+      const warm = new Image();
+      warm.decoding = "async";
+      warm.src = url;
+      if (warm.decode) warm.decode().catch(() => {});
+    }).catch(() => {}).finally(pump);
+  }
+  pump();
+  pump();
+  pump();
+  pump();
+}
+
+function raceFilmSrc(code) {
+  return filmBlob[code] || `assets/races/${code}.gif`;
+}
 let filmHold = "";
 let filmTimer = 0;
 
@@ -528,11 +560,22 @@ function showStill(code) {
   if (stillEl.dataset.ready === "1" && stillEl.dataset.file === endFile(code)) stillEl.hidden = false;
 }
 
+let stillWarmTimer = 0;
+
+function prepareStillLater(code, key) {
+  window.clearTimeout(stillWarmTimer);
+  stillWarmTimer = window.setTimeout(() => {
+    if (!state || state.phase === "bet" || filmKey() !== key) return;
+    prepareStill(code);
+  }, 1500);
+}
+
 function syncFilm() {
   if (!state) return;
   const code = state.winner && state.winner.code;
   const key = filmKey();
   if (state.phase === "bet") {
+    preloadFilms();
     filmHold = "";
     window.clearTimeout(filmTimer);
     filmEl.onload = null;
@@ -550,13 +593,13 @@ function syncFilm() {
   }
   const pinned = filmHold === key && code;
   if (!pinned && state.phase === "race" && code && state.remain > 0.35) {
-    prepareStill(code);
     const file = `${code}.gif`;
     if (filmEl.dataset.file === file) return;
+    prepareStillLater(code, key);
     stillEl.hidden = true;
     filmEl.onload = null;
     filmEl.dataset.file = file;
-    filmEl.src = `assets/races/${file}`;
+    filmEl.src = raceFilmSrc(code);
     window.clearTimeout(filmTimer);
     const wait = Math.max(0, (FILM_MS[code] || 26000) - 200);
     filmTimer = window.setTimeout(() => {
@@ -1531,6 +1574,7 @@ function applySound() {
 }
 
 applyLang();
+preloadFilms();
 
 const savedToken = sessionStorage.getItem(TOKEN_KEY);
 if (savedToken) {
