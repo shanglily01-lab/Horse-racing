@@ -10,7 +10,8 @@ const TEXT = {
     remember: "Remember password",
     logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND",
     deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
-    inviteCode: "INVITE CODE", inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
+    inviteCode: "INVITE CODE (OPTIONAL)", inviteBlank: "Leave blank if you have no code",
+    inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
     checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
     stakeHint: "Bet size: 1–300",
@@ -54,7 +55,8 @@ const TEXT = {
     remember: "记住密码",
     logout: "登出", language: "语言", sound: "音效",
     deposit: "充值", withdraw: "提现", invite: "邀请好友", checkin: "每日签到", rules: "玩法规则", close: "关闭",
-    inviteCode: "邀请码", inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
+    inviteCode: "邀请码（选填）", inviteBlank: "没有邀请码可以不填",
+    inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
     copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
     checkinDone: "今天已经签过了", checkinBtn: "签到", perTap: "每次金币",
     stakeHint: "单次下注设置：1～300",
@@ -965,6 +967,8 @@ function setAuthMode(mode) {
   document.querySelector("#auth-account-hint").classList.toggle("is-back", recover);
   document.querySelector("#auth-switch").textContent = recover ? t("backLogin") : (mode === "register" ? t("login") : t("register"));
   document.querySelector("#invite-row").hidden = mode !== "register";
+  authForm.invite.required = false;
+  authForm.invite.placeholder = t("inviteBlank");
   document.querySelector("#remember-row").hidden = mode !== "login";
   authError.textContent = "";
   authForm.password.autocomplete = mode === "register" ? "new-password" : "current-password";
