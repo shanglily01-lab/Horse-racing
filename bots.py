@@ -23,7 +23,10 @@ def sync(table, room_id):
         slot = _slot(room_id)
         payload = table.state()
         if slot["seat_bots"] and not (payload["round"] == slot["played_round"] and payload["phase"] in ("bet", "race")):
-            _save(slot, payload)
+            try:
+                _save(slot, payload)
+            except Exception:
+                slot["seat_bots"] = {}
         if payload["phase"] == "bet" and payload["round"] != slot["played_round"]:
             _deal(table, payload, slot)
 

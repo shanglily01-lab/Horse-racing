@@ -78,8 +78,33 @@ def load_recent():
     return kept
 
 
+_recent_lock = threading.Lock()
+_recent_pending = None
+_recent_worker = None
+
+
+def _flush_recent():
+    global _recent_pending
+    while True:
+        with _recent_lock:
+            rows = _recent_pending
+            _recent_pending = None
+        if rows is None:
+            return
+        try:
+            db.save_recent(rows)
+        except Exception:
+            return
+
+
 def save_recent(rows):
-    db.save_recent(rows)
+    global _recent_worker
+    with _recent_lock:
+        _recent_pending = list(rows)
+        if _recent_worker is not None and _recent_worker.is_alive():
+            return
+        _recent_worker = threading.Thread(target=_flush_recent, daemon=True)
+        _recent_worker.start()
 
 
 def draw_odds():
@@ -170,10 +195,10 @@ class Table:
             "won": player["won"],
         })
         del self.recent[10:]
-        if self.persist_recent:
-            save_recent(self.recent)
         self.phase = "result"
         self.result_ends = time.monotonic() + RESULT_SECONDS
+        if self.persist_recent:
+            save_recent(self.recent)
 
     def close_now(self):
         with self.lock:

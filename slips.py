@@ -127,9 +127,12 @@ def _sync(payload, table_id):
                 slip["paid"] = round_no
                 payouts.append((key, slip["medals"], bets, code, odds, gained))
     for key, medals_now, bets, code, odds, gained in payouts:
-        _store(key, medals_now)
-        if key and not str(key).startswith("guest:"):
-            db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
+        try:
+            _store(key, medals_now)
+            if key and not str(key).startswith("guest:"):
+                db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
+        except Exception:
+            pass
 
 
 def _slip(key, table_id):

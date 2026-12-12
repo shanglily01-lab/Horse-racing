@@ -190,10 +190,18 @@ function unlockWinSounds() {
   }).catch(() => {});
 }
 
+const betDings = [0, 1, 2, 3].map(() => {
+  const audio = betDing.cloneNode();
+  audio.volume = 0.8;
+  return audio;
+});
+let betDingAt = 0;
+
 function playBetDing() {
   if (!soundOn) return;
-  const audio = new Audio(betDing.src);
-  audio.volume = 0.8;
+  const audio = betDings[betDingAt % betDings.length];
+  betDingAt += 1;
+  audio.currentTime = 0;
   audio.play().catch(() => {});
 }
 
@@ -221,6 +229,7 @@ let flashRound = 0;
 let serial = 0;
 let stateGen = 0;
 let lastSig = "";
+let leadBets = null;
 
 function seat() {
   return state.seats[0];
@@ -240,17 +249,53 @@ function clientId() {
   return id;
 }
 
+function betSum(bets) {
+  return Object.keys(bets || {}).reduce((sum, code) => sum + (Number(bets[code]) || 0), 0);
+}
+
+function rememberLead() {
+  if (!state || state.phase !== "bet") {
+    leadBets = null;
+    return;
+  }
+  const mine = seat();
+  leadBets = { round: state.round, bets: Object.assign({}, mine.bets), medals: mine.medals };
+}
+
+function undoBet(code, amount) {
+  if (!state || state.phase !== "bet") return;
+  const back = Math.max(0, Number(amount) || 0);
+  if (!back) return;
+  const mine = seat();
+  const have = mine.bets[code] || 0;
+  const left = have - Math.min(have, back);
+  if (left > 0) mine.bets[code] = left;
+  else delete mine.bets[code];
+  mine.medals += Math.min(have, back);
+  rememberLead();
+  stampBet(code);
+  paintCoins(mine.medals);
+}
+
 async function post(url, body) {
   const mine = ++serial;
   stateGen += 1;
   const payloadBody = Object.assign({}, body || {});
   if (!payloadBody.token) payloadBody.token = clientToken();
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Token": payloadBody.token, "X-Client": clientId() },
-    body: JSON.stringify(payloadBody),
-  });
-  const payload = await response.json();
+  const betting = url === "/api/bet";
+  let payload = null;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Token": payloadBody.token, "X-Client": clientId() },
+      body: JSON.stringify(payloadBody),
+    });
+    payload = await response.json();
+  } catch (error) {
+    if (betting) undoBet(payloadBody.code, payloadBody.amount);
+    return;
+  }
+  if (betting && !payload.ok) undoBet(payloadBody.code, payloadBody.amount);
   if (mine !== serial) return;
   if (kickAside(payload, payloadBody.token)) return;
   note = payload.message || "";
@@ -258,6 +303,17 @@ async function post(url, body) {
 }
 
 function apply(next) {
+  if (leadBets && next && next.seats && next.seats[0] && next.phase === "bet" && next.round === leadBets.round) {
+    const remote = next.seats[0];
+    if (betSum(remote.bets) < betSum(leadBets.bets)) {
+      remote.bets = Object.assign({}, leadBets.bets);
+      remote.medals = leadBets.medals;
+    } else {
+      leadBets = null;
+    }
+  } else {
+    leadBets = null;
+  }
   const previous = state;
   rememberRace(next);
   next.recent = readRecent();
@@ -532,8 +588,12 @@ function filmKey() {
 function holdFinish() {
   if (!state || !state.winner || state.phase === "bet") return;
   filmHold = filmKey();
+  rememberRace(state, true);
+  state.recent = readRecent();
   syncFilm();
   showFinish();
+  renderRecent();
+  paintBanner();
   gallop.pause();
 }
 
@@ -578,16 +638,11 @@ function syncFilm() {
     preloadFilms();
     filmHold = "";
     window.clearTimeout(filmTimer);
+    stillEl.hidden = true;
     filmEl.onload = null;
     if (filmEl.dataset.file !== "gate.png") {
       filmEl.dataset.file = "gate.png";
-      filmEl.onload = () => {
-        if (filmEl.dataset.file === "gate.png") stillEl.hidden = true;
-      };
       filmEl.src = "assets/races/gate.png";
-      if (filmEl.complete && filmEl.currentSrc.endsWith("gate.png")) stillEl.hidden = true;
-    } else {
-      stillEl.hidden = true;
     }
     return;
   }
@@ -630,9 +685,11 @@ function readRecent() {
   }
 }
 
-function rememberRace(next) {
+function rememberRace(next, finished) {
   const key = recentKey();
-  if (!key || !next || !next.winner || next.phase !== "result") return;
+  if (!key || !next || !next.winner) return;
+  const ended = finished || next.phase === "result" || (next.phase === "race" && Number(next.remain) <= 0.35);
+  if (!ended) return;
   const id = `${next.table || 1}-${next.round}`;
   let all = {};
   try {
@@ -853,6 +910,24 @@ function paintStake() {
   if (button) button.textContent = `${t("stake")} ${stake}`;
 }
 
+function stampBet(code) {
+  const td = boardEl.querySelector(`td[data-key="${code}"]`);
+  if (!td || !state) return;
+  const cell = (state.board || []).find((item) => item.code === code) || { code };
+  td.className = cellClass(cell);
+  const mine = seat().bets[code] || 0;
+  let badge = td.querySelector("i");
+  if (mine) {
+    if (!badge) {
+      badge = document.createElement("i");
+      td.appendChild(badge);
+    }
+    badge.textContent = String(mine);
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
 boardEl.addEventListener("mousedown", (event) => {
   if (event.target.closest("td")) event.preventDefault();
 });
@@ -864,17 +939,34 @@ boardEl.addEventListener("click", (event) => {
   }
   const cell = event.target.closest("td[data-key]");
   if (!cell || !state || state.phase !== "bet") return;
+  const code = cell.dataset.key;
+  const have = seat().bets[code] || 0;
   const purse = seat().medals || 0;
+  if (have >= 1000) {
+    note = "1000 coins max on one cell";
+    noteEl.textContent = say(note);
+    return;
+  }
   if (purse <= 0 || purse < stake) {
     note = "Not enough coins";
     noteEl.textContent = say(note);
     return;
   }
+  const cost = Math.min(stake, 1000 - have, purse);
+  const mine = seat();
+  mine.bets[code] = have + cost;
+  mine.medals = purse - cost;
+  rememberLead();
+  stampBet(code);
+  paintCoins(mine.medals);
   playBetDing();
-  post("/api/bet", { seat: seat().id, code: cell.dataset.key, amount: stake });
+  post("/api/bet", { seat: mine.id, code, amount: cost });
 });
 
-document.querySelector("#refund").addEventListener("click", () => post("/api/refund", { seat: seat().id }));
+document.querySelector("#refund").addEventListener("click", () => {
+  leadBets = null;
+  post("/api/refund", { seat: seat().id });
+});
 document.querySelector("#lock").addEventListener("click", () => post("/api/close"));
 document.querySelector("#next").addEventListener("click", () => post("/api/next"));
 document.querySelector("#refill").addEventListener("click", () => post("/api/refill", { seat: seat().id }));
