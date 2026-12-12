@@ -632,7 +632,7 @@ function readRecent() {
 
 function rememberRace(next) {
   const key = recentKey();
-  if (!key || !next || !next.winner || (next.phase !== "race" && next.phase !== "result")) return;
+  if (!key || !next || !next.winner || next.phase !== "result") return;
   const id = `${next.table || 1}-${next.round}`;
   let all = {};
   try {
