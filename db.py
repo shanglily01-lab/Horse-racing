@@ -746,6 +746,16 @@ def coins_of(name_key):
     return int(row[0])
 
 
+def load_bots():
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT name, nickname, coins, stake FROM account WHERE is_bot=1")
+            rows = cur.fetchall()
+        conn.commit()
+    return rows
+
+
 def set_coins(name_key, coins):
     name_key = str(name_key or "").strip().lower()
     if not name_key:
@@ -754,6 +764,106 @@ def set_coins(name_key, coins):
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE account SET coins=%s WHERE name_key=%s", (max(0, int(coins)), name_key))
+        conn.commit()
+
+
+_ROW_COLUMNS = (
+    "name_key", "name", "salt", "pass_hash", "nickname", "avatar", "email", "coins", "stake", "checkin", "created",
+    "is_bot", "invited_by", "tron", "blocked", "email_pending", "email_code", "email_expires", "email_sent", "recover_sent",
+)
+
+_FIELD_COLUMN = {
+    "name": "name",
+    "salt": "salt",
+    "hash": "pass_hash",
+    "nickname": "nickname",
+    "avatar": "avatar",
+    "email": "email",
+    "coins": "coins",
+    "stake": "stake",
+    "checkin": "checkin",
+    "created": "created",
+    "bot": "is_bot",
+    "invitedBy": "invited_by",
+    "tron": "tron",
+    "blocked": "blocked",
+    "email_pending": "email_pending",
+    "email_code": "email_code",
+    "email_expires": "email_expires",
+    "email_sent": "email_sent",
+    "recover_sent": "recover_sent",
+}
+
+
+def insert_user(key, user):
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_USER_SQL, _user_row(key, user))
+        conn.commit()
+
+
+def _field_params(key, user, fields):
+    row = _user_row(key, user)
+    index = {name: pos for pos, name in enumerate(_ROW_COLUMNS)}
+    columns = []
+    params = []
+    for field in fields:
+        column = _FIELD_COLUMN.get(field)
+        if not column or column in columns:
+            continue
+        columns.append(column)
+        params.append(row[index[column]])
+    return columns, params
+
+
+def update_user_fields(key, user, fields):
+    key = str(key or "").strip().lower()
+    columns, params = _field_params(key, user, fields)
+    if not key or not columns:
+        return
+    params.append(key)
+    assignments = ", ".join(f"{column}=%s" for column in columns)
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE account SET {assignments} WHERE name_key=%s", params)
+        conn.commit()
+
+
+def move_user(old_key, new_key, user, fields):
+    old_key = str(old_key or "").strip().lower()
+    new_key = str(new_key or "").strip().lower()
+    if not old_key or not new_key:
+        return
+    row = _user_row(new_key, user)
+    columns, params = _field_params(new_key, user, fields)
+    columns.insert(0, "name_key")
+    params.insert(0, row[0])
+    params.append(old_key)
+    assignments = ", ".join(f"{column}=%s" for column in columns)
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE account SET {assignments} WHERE name_key=%s", params)
+        conn.commit()
+
+
+def update_bot_coins(rows):
+    cleaned = []
+    for name, coins in rows or []:
+        key = str(name or "").strip().lower()
+        if key:
+            cleaned.append((max(0, int(coins)), key))
+    if not cleaned:
+        return
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE account SET coins=%s WHERE name_key=%s AND is_bot=1",
+                cleaned,
+            )
         conn.commit()
 
 

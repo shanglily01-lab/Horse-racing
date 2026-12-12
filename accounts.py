@@ -33,20 +33,8 @@ def _load():
     return data if isinstance(data, dict) else {}
 
 
-def _save(users, edited=()):
-    if isinstance(edited, str):
-        edited = (edited,)
-    keep = {str(key or "").strip().lower() for key in edited if key}
-    fresh = db.coins_map()
-    for key, user in users.items():
-        if not isinstance(user, dict) or key in keep:
-            continue
-        live = slips.medals(key)
-        if live is None:
-            live = fresh.get(key)
-        if live is not None:
-            user["coins"] = live
-    db.save_users(users)
+def _touch(key, user, fields):
+    db.update_user_fields(key, user, fields)
 
 
 def _hash(password, salt):
@@ -106,7 +94,6 @@ def register(name, password, invite=""):
             "checkin": "",
             "created": int(time.time()),
         }
-        edited = [key]
         if host is not None:
             _ready(host)
             host_key = invite.lower()
@@ -115,8 +102,9 @@ def register(name, password, invite=""):
             host["coins"] = base + INVITE_COINS
             users[key]["invitedBy"] = host["name"]
             _add_invite(users[key]["name"], host["name"])
-            edited.append(host_key)
-        _save(users, edited)
+        db.insert_user(key, users[key])
+        if host is not None:
+            db.set_coins(host_key, host["coins"])
         token = _issue(users[key]["name"])
         return "", token, users[key]["name"]
 
@@ -237,13 +225,7 @@ def save_active_coins(coins):
     with _lock:
         if not _active_key or coins == _saved_coins:
             return
-        users = _load()
-        user = users.get(_active_key)
-        if user is None:
-            return
-        _ready(user)
-        user["coins"] = coins
-        _save(users, _active_key)
+        db.set_coins(_active_key, coins)
         _saved_coins = coins
 
 
@@ -293,7 +275,7 @@ def checkin(token, live=None):
         user["checkin"] = _today()
         user["coins"] = base + CHECKIN_COINS
         _add_checkin(user["name"], user["checkin"])
-        _save(users, user["name"])
+        _touch(user["name"], user, ("checkin", "coins"))
         _saved_coins = user["coins"]
         return "", _public(user)
 
@@ -313,7 +295,7 @@ def set_password(token, old, new):
         salt = secrets.token_hex(16)
         user["salt"] = salt
         user["hash"] = _hash(new, salt)
-        _save(users)
+        _touch(user["name"], user, ("salt", "hash"))
         return "", _public(user)
 
 
@@ -333,7 +315,7 @@ def set_nickname(token, nickname, avatar=1):
             return message, None
         user["nickname"] = nickname
         user["avatar"] = avatar
-        _save(users)
+        _touch(user["name"], user, ("nickname", "avatar"))
         return "", _public(user)
 
 
@@ -369,7 +351,7 @@ def send_email_code(token, email):
         user["email_code"] = hashlib.sha256(code.encode("utf-8")).hexdigest()
         user["email_expires"] = time.time() + 600
         user["email_sent"] = time.time()
-        _save(users)
+        _touch(user["name"], user, ("email_pending", "email_code", "email_expires", "email_sent"))
         return "", _public(user), code if mode == "outbox" else ""
 
 
@@ -396,7 +378,7 @@ def confirm_email(token, code):
         user.pop("email_pending", None)
         user.pop("email_code", None)
         user.pop("email_expires", None)
-        _save(users)
+        _touch(user["name"], user, ("email", "email_pending", "email_code", "email_expires"))
         return "", _public(user)
 
 
@@ -429,7 +411,7 @@ def recover(email):
         user["salt"] = salt
         user["hash"] = _hash(password, salt)
         user["recover_sent"] = time.time()
-        _save(users)
+        _touch(user["name"], user, ("salt", "hash", "recover_sent"))
         if mode == "outbox":
             return "", {"name": user["name"], "password": password}
         return "", None
@@ -443,7 +425,7 @@ def set_stake(token, stake):
         if message:
             return message, None
         user["stake"] = stake
-        _save(users)
+        _touch(user["name"], user, ("stake",))
         return "", _public(user)
 
 
@@ -494,7 +476,10 @@ def withdraw(token, amount, address, save, live=None):
             "status": "pending",
             "created": int(time.time()),
         }
-        _save(users, user["name"])
+        fields = ["coins"]
+        if save:
+            fields.append("tron")
+        _touch(user["name"], user, tuple(fields))
         _save_payouts(rows)
         _saved_coins = user["coins"]
         return "", _public(user), pay.usdt_text(amount)
@@ -575,7 +560,7 @@ def fulfill_order(order_no, active_name=""):
         base = live if live is not None else int(user.get("coins", 0))
         user["coins"] = base + int(order.get("coins") or 0)
         order["status"] = "paid"
-        _save(users, key)
+        db.set_coins(key, user["coins"])
         _save_orders(orders)
         if key and key == str(active_name or "").lower():
             _saved_coins = user["coins"]
@@ -735,7 +720,6 @@ def ensure_bots():
     """Create the house players once. Later races keep whatever coins they have left."""
     with _lock:
         users = _load()
-        changed = False
         for index, (name, nick) in enumerate(PEOPLE):
             key = name.lower()
             legacy = f"bot{index + 1:02d}"
@@ -747,7 +731,7 @@ def ensure_bots():
                 user["bot"] = True
                 user["stake"] = stake
                 users[key] = user
-                changed = True
+                db.move_user(legacy, key, user, ("name", "nickname", "stake", "bot"))
                 continue
             if key in users and users[key].get("bot"):
                 user = users[key]
@@ -755,7 +739,7 @@ def ensure_bots():
                     user["name"] = name
                     user["nickname"] = nick
                     user["stake"] = stake
-                    changed = True
+                    db.update_user_fields(key, user, ("name", "nickname", "stake"))
                 continue
             if key in users or legacy in users:
                 continue
@@ -773,33 +757,30 @@ def ensure_bots():
                 "created": int(time.time()),
                 "bot": True,
             }
-            changed = True
-        if changed:
-            _save(users)
+            db.insert_user(key, users[key])
 
 
 def bot_roster():
-    with _lock:
-        users = _load()
-        rows = []
-        for user in users.values():
-            if user.get("bot"):
-                nick = user.get("nickname") or user["name"]
-                stake = int(user.get("stake") or 1)
-                if stake not in STAKES:
-                    stake = 1
-                rows.append({"name": user["name"], "nickname": nick, "coins": int(user.get("coins") or 0), "stake": stake})
-        return rows
+    rows = []
+    for name, nickname, coins, stake in db.load_bots():
+        stake = int(stake or 1)
+        if stake not in STAKES:
+            stake = 1
+        rows.append({
+            "name": name,
+            "nickname": nickname or name,
+            "coins": int(coins or 0),
+            "stake": stake,
+        })
+    return rows
 
 
 def set_bot_coins(name, coins):
-    with _lock:
-        users = _load()
-        user = users.get(str(name or "").lower())
-        if user is None or not user.get("bot"):
-            return
-        user["coins"] = max(0, int(coins))
-        _save(users, str(name or "").lower())
+    db.update_bot_coins([(name, coins)])
+
+
+def set_bot_coins_many(rows):
+    db.update_bot_coins(rows)
 
 
 def admin_login(name, password):
@@ -886,8 +867,13 @@ def admin_update_user(name, coins=None, blocked=None, live=None):
             if blocked:
                 _drop_sessions(user["name"])
                 kick = True
-        edited = key if coins is not None or live is not None else ()
-        _save(users, edited)
+        fields = []
+        if coins is not None or live is not None:
+            fields.append("coins")
+        if blocked is not None:
+            fields.append("blocked")
+        if fields:
+            _touch(key, user, tuple(fields))
         counts = _invite_counts(users)
         return "", _staff(user, counts.get(key, 0)), changed, kick
 
@@ -941,7 +927,7 @@ def admin_credit(name, yuan, channel, live=None):
             "address": "",
             "created": int(time.time()),
         }
-        _save(users, key)
+        db.set_coins(key, user["coins"])
         _save_orders(orders)
         if live is not None:
             global _saved_coins
@@ -1004,7 +990,7 @@ def admin_payout(pid, action, live_name="", live_coins=None):
                 base = int(user.get("coins") or 0)
             user["coins"] = base + amount
             row["status"] = "rejected"
-            _save(users, key)
+            db.set_coins(key, user["coins"])
             if key == str(live_name or "").lower():
                 _saved_coins = user["coins"]
                 sync = user["coins"]

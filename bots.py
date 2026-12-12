@@ -19,16 +19,43 @@ def feed(room_id):
 
 
 def sync(table, room_id):
+    payout = None
+    deal_round = None
     with _lock:
         slot = _slot(room_id)
         payload = table.state()
         if slot["seat_bots"] and not (payload["round"] == slot["played_round"] and payload["phase"] in ("bet", "race")):
-            try:
-                _save(slot, payload)
-            except Exception:
-                slot["seat_bots"] = {}
+            payout = _take(slot, payload)
         if payload["phase"] == "bet" and payload["round"] != slot["played_round"]:
-            _deal(table, payload, slot)
+            slot["played_round"] = payload["round"]
+            deal_round = payload["round"]
+    if deal_round is not None:
+        threading.Thread(target=_deal_round, args=(table, room_id, deal_round), daemon=True).start()
+    if payout:
+        threading.Thread(target=_write_coins, args=(payout,), daemon=True).start()
+
+
+def _deal_round(table, room_id, round_no):
+    try:
+        roster = accounts.bot_roster()
+    except Exception:
+        with _lock:
+            slot = _slot(room_id)
+            if slot["played_round"] == round_no and not slot["seat_bots"]:
+                slot["played_round"] = 0
+        return
+    with _lock:
+        slot = _slot(room_id)
+        payload = table.state()
+        if payload["phase"] == "bet" and payload["round"] == round_no:
+            _deal(table, payload, slot, roster)
+
+
+def _write_coins(rows):
+    try:
+        accounts.set_bot_coins_many(rows)
+    except Exception:
+        return
 
 
 def _slot(room_id):
@@ -65,10 +92,10 @@ def _pick_odds(count):
     return chosen
 
 
-def _deal(table, payload, slot):
+def _deal(table, payload, slot, roster=None):
     busy = _busy_names(slot["id"])
     ready = [
-        bot for bot in accounts.bot_roster()
+        bot for bot in (roster if roster is not None else accounts.bot_roster())
         if bot["coins"] >= bot["stake"] * 3 and bot["name"].lower() not in busy
     ]
     random.shuffle(ready)
@@ -94,16 +121,17 @@ def _deal(table, payload, slot):
     slot["played_round"] = payload["round"]
 
 
-def _save(slot, payload):
+def _take(slot, payload):
     winner = payload.get("winner") or {}
     code = winner.get("code")
     odds = int(winner.get("odds") or 0)
     winners = []
+    coins = []
     for seat in payload["seats"]:
         who = slot["seat_bots"].get(seat["id"])
         if not who:
             continue
-        accounts.set_bot_coins(who["name"], seat["medals"])
+        coins.append((who["name"], seat["medals"]))
         if payload["phase"] == "result" and code:
             won = int(seat["bets"].get(code, 0) or 0) * odds
             if won > 0:
@@ -111,3 +139,4 @@ def _save(slot, payload):
     if payload["phase"] == "result":
         slot["feed"] = winners
     slot["seat_bots"] = {}
+    return coins
