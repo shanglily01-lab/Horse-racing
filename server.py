@@ -83,7 +83,10 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(self._account(path, body))
             return
         elif path.startswith("/api/admin/"):
-            self._json(self._admin(path, body))
+            if path == "/api/admin/backup":
+                self._admin_backup(body)
+            else:
+                self._json(self._admin(path, body))
             return
         else:
             self.send_error(404)
@@ -299,12 +302,50 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": True, "message": "", "rows": accounts.admin_invites()}
         if path == "/api/admin/visits":
             return {"ok": True, "message": "", **visits.report(body.get("date", ""))}
+        if path == "/api/admin/data":
+            if body.get("table"):
+                page = db.data_page(body.get("table"), body.get("q", ""), body.get("offset", 0))
+                if page is None:
+                    return {"ok": False, "message": "没有这张表"}
+                return {"ok": True, "message": "", **page}
+            return {"ok": True, "message": "", **db.data_overview()}
+        if path == "/api/admin/data/save":
+            message, applied = db.data_save(body.get("table"), body.get("key"), body.get("values"))
+            if message == "":
+                self._apply_account_edit(body.get("table"), body.get("key"), applied)
+            return {"ok": message == "", "message": message}
+        if path == "/api/admin/data/delete":
+            message = db.data_delete(body.get("table"), body.get("key"))
+            return {"ok": message == "", "message": message}
         if path == "/api/admin/online":
             return {"ok": True, "message": "", **rooms.FLOOR.snapshot()}
         return {"ok": False, "message": "这个操作不允许"}
 
     def _admin_live(self, name):
         return slips.medals(name)
+
+    def _apply_account_edit(self, table, key, applied):
+        if table != "account" or not isinstance(key, dict) or not isinstance(applied, dict):
+            return
+        name = str(key.get("name_key") or "")
+        if "coins" in applied:
+            slips.set_coins(name, applied["coins"])
+            if accounts.active_name() == name.strip().lower():
+                accounts.remember_coins(applied["coins"])
+        if "blocked" in applied:
+            accounts.admin_update_user(name, blocked=bool(applied["blocked"]))
+
+    def _admin_backup(self, body):
+        if not accounts.admin_who(body.get("token", "")):
+            self._json({"ok": False, "message": "请重新登录"})
+            return
+        data = db.backup_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", 'attachment; filename="racing.sqlite"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _pay_notify(self, body):
         secret = os.environ.get("PAY_MCH_SECRET") or ""

@@ -98,6 +98,8 @@
     .mask { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); }
     .mask[hidden] { display: none; }
     .sheet { width: min(380px, calc(100% - 32px)); }
+    .scroll { overflow: auto; }
+    .edit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
     @media (max-width: 800px) {
       .app { grid-template-columns: 1fr; }
       .split { grid-template-columns: 1fr; }
@@ -114,7 +116,7 @@
   <div class="login" id="login-view">
     <form class="card" id="login-form">
       <h1>赛马后台</h1>
-      <p>注册用户、充值、提现、签到和邀请。</p>
+      <p>注册用户、充值、提现、签到、邀请和数据。</p>
       <label>账号<input name="name" autocomplete="username" required></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
       <p class="error" id="login-error"></p>
@@ -132,6 +134,7 @@
         <button type="button" data-view="checkins">每日签到</button>
         <button type="button" data-view="invites">邀请用户</button>
         <button type="button" data-view="visits">访问统计</button>
+        <button type="button" data-view="data">数据管理</button>
       </nav>
     </aside>
     <main>
@@ -160,12 +163,18 @@
   </div>
   <script>
     const KEY = "horse-admin";
-    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计" };
+    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", data: "数据管理" };
     const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
     let token = sessionStorage.getItem(KEY) || "";
     let view = "users";
     let users = [];
     let picked = "";
+    let dataName = "account";
+    let dataQuery = "";
+    let dataOffset = 0;
+    let dataSheet = null;
+    let dataIndex = -1;
+    let dataNote = "";
 
     function esc(value) {
       return String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
@@ -232,6 +241,7 @@
       else if (next === "payouts") await paintPayouts(root);
       else if (next === "checkins") await paintCheckins(root);
       else if (next === "invites") await paintInvites(root);
+      else if (next === "data") await paintData(root);
       else await paintVisits(root);
     }
 
@@ -452,6 +462,165 @@
       root.querySelectorAll("[data-day]").forEach((button) => {
         button.addEventListener("click", () => paintVisits(root, button.dataset.day));
       });
+    }
+
+    function fileSize(bytes) {
+      const size = Number(bytes) || 0;
+      if (size < 1024) return `${size} B`;
+      if (size < 1048576) return `${(size / 1024).toFixed(1)} KB`;
+      return `${(size / 1048576).toFixed(1)} MB`;
+    }
+    async function paintData(root) {
+      const overview = await api("/api/admin/data");
+      const page = await api("/api/admin/data", { table: dataName, q: dataQuery, offset: dataOffset });
+      if (!overview.ok || !page.ok) {
+        root.innerHTML = `<p class="error">${esc((page && page.message) || (overview && overview.message) || "没有读到数据")}</p>`;
+        return;
+      }
+      dataSheet = page;
+      if (dataIndex >= page.rows.length) dataIndex = -1;
+      const tables = overview.tables || [];
+      const pages = Math.max(1, Math.ceil((page.total || 0) / (page.limit || 40)));
+      const current = Math.floor((page.offset || 0) / (page.limit || 40)) + 1;
+      root.innerHTML = `
+        <div class="stats">
+          <div class="stat"><span>数据库文件</span><b>${esc(fileSize(overview.bytes))}</b></div>
+          <div class="stat"><span>${esc(page.label)}</span><b>${page.total || 0}</b></div>
+        </div>
+        <div class="tools">
+          <button type="button" class="ghost" id="backup">下载备份</button>
+        </div>
+        <p class="note">文件在服务器的 data/racing.sqlite。密码和邮箱验证码不会出现在这里。账号不能在这页删除。</p>
+        <p class="error" id="data-error">${esc(dataNote)}</p>
+        <div class="split">
+          <div class="panel">
+            <div class="people" id="tables">${tables.map((item) =>
+              `<button type="button" data-table="${esc(item.name)}" class="${item.name === dataName ? "on" : ""}">${esc(item.label)} · ${item.count}</button>`
+            ).join("")}</div>
+          </div>
+          <div>
+            <form class="panel row" id="data-find">
+              <label>查找<input name="q" value="${esc(dataQuery)}" placeholder="账号、单号或任意一列"></label>
+              <button class="gold" type="submit">查找</button>
+            </form>
+            <div class="panel scroll"><table>
+              <thead><tr>${page.columns.map((column) => `<th>${esc(column.label)}</th>`).join("")}</tr></thead>
+              <tbody>${page.rows.map((row, index) => `<tr class="${index === dataIndex ? "pick" : ""}" data-index="${index}">${
+                page.columns.map((column) => {
+                  const text = row[column.name] == null || row[column.name] === "" ? "—" : String(row[column.name]);
+                  const short = text.length > 36 ? `${text.slice(0, 36)}…` : text;
+                  return `<td title="${esc(text)}">${esc(short)}</td>`;
+                }).join("")
+              }</tr>`).join("") || `<tr><td colspan="${page.columns.length}">这张表是空的</td></tr>`}</tbody>
+            </table></div>
+            <div class="tools" style="margin-top:10px">
+              <button type="button" class="ghost" id="data-prev" ${current <= 1 ? "disabled" : ""}>上一页</button>
+              <span class="note">${current} / ${pages}</span>
+              <button type="button" class="ghost" id="data-next" ${current >= pages ? "disabled" : ""}>下一页</button>
+            </div>
+            <div class="panel" id="editor"></div>
+          </div>
+        </div>`;
+      root.querySelectorAll("#tables button").forEach((button) => {
+        button.addEventListener("click", () => {
+          dataName = button.dataset.table;
+          dataOffset = 0;
+          dataIndex = -1;
+          dataNote = "";
+          paintData(root);
+        });
+      });
+      root.querySelector("#data-find").addEventListener("submit", (event) => {
+        event.preventDefault();
+        dataQuery = new FormData(event.target).get("q") || "";
+        dataOffset = 0;
+        dataIndex = -1;
+        dataNote = "";
+        paintData(root);
+      });
+      root.querySelectorAll("tbody tr[data-index]").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          dataIndex = Number(tr.dataset.index);
+          root.querySelectorAll("tbody tr").forEach((row) => row.classList.toggle("pick", Number(row.dataset.index) === dataIndex));
+          paintEditor(root);
+        });
+      });
+      root.querySelector("#data-prev").addEventListener("click", () => {
+        dataOffset = Math.max(0, dataOffset - (page.limit || 40));
+        dataIndex = -1;
+        paintData(root);
+      });
+      root.querySelector("#data-next").addEventListener("click", () => {
+        dataOffset += page.limit || 40;
+        dataIndex = -1;
+        paintData(root);
+      });
+      root.querySelector("#backup").addEventListener("click", downloadBackup);
+      paintEditor(root);
+    }
+    function paintEditor(root) {
+      const box = root.querySelector("#editor");
+      const row = dataSheet && dataSheet.rows[dataIndex];
+      if (!row) {
+        box.innerHTML = `<p class="note">点一行就可以修改。</p>`;
+        return;
+      }
+      const fields = dataSheet.columns.filter((column) => column.editable);
+      box.innerHTML = `
+        <div class="edit-grid">${fields.map((column) =>
+          `<label>${esc(column.label)}<input data-field="${esc(column.name)}" value="${esc(row[column.name] ?? "")}"></label>`
+        ).join("")}</div>
+        <div class="tools" style="margin-top:12px">
+          <button type="button" class="gold" id="data-save">保存这一行</button>
+          ${dataSheet.deletable ? `<button type="button" class="bad" id="data-delete">删除这一行</button>` : ""}
+        </div>`;
+      box.querySelector("#data-save").addEventListener("click", async () => {
+        const values = {};
+        box.querySelectorAll("[data-field]").forEach((input) => { values[input.dataset.field] = input.value; });
+        const key = {};
+        dataSheet.pk.forEach((field) => { key[field] = row[field]; });
+        const payload = await api("/api/admin/data/save", { table: dataName, key, values });
+        dataNote = payload.ok ? "已保存" : (payload.message || "没保存");
+        if (payload.ok) await paintData(root);
+        else root.querySelector("#data-error").textContent = dataNote;
+      });
+      const remove = box.querySelector("#data-delete");
+      if (remove) {
+        remove.addEventListener("click", async () => {
+          if (!window.confirm("删除这一行？")) return;
+          const key = {};
+          dataSheet.pk.forEach((field) => { key[field] = row[field]; });
+          const payload = await api("/api/admin/data/delete", { table: dataName, key });
+          dataNote = payload.ok ? "已删除" : (payload.message || "没删除");
+          if (payload.ok) {
+            dataIndex = -1;
+            await paintData(root);
+          } else {
+            root.querySelector("#data-error").textContent = dataNote;
+          }
+        });
+      }
+    }
+    async function downloadBackup() {
+      const response = await fetch("/api/admin/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      const kind = response.headers.get("Content-Type") || "";
+      if (kind.includes("json")) {
+        const payload = await response.json();
+        if (payload.message === "请重新登录") showLogin();
+        const error = document.querySelector("#data-error");
+        if (error) error.textContent = payload.message || "没有下载";
+        return;
+      }
+      const blob = await response.blob();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "racing.sqlite";
+      link.click();
+      URL.revokeObjectURL(link.href);
     }
 
     async function paintInvites(root) {

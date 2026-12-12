@@ -1,15 +1,16 @@
-"""MySQL tables for the current game. The old th_* tables are not used."""
+"""SQLite file for the current game. The old MySQL th_* tables are not used."""
 
 import json
 import os
+import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
 
-import pymysql
-
 ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT / ".env"
+DB_FILE = ROOT / "data" / "racing.sqlite"
 KEYS = ("MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_TIMEZONE")
 _ready = False
 _ready_lock = threading.Lock()
@@ -37,7 +38,7 @@ SCHEMA = (
         email_expires DOUBLE NOT NULL DEFAULT 0,
         email_sent DOUBLE NOT NULL DEFAULT 0,
         recover_sent DOUBLE NOT NULL DEFAULT 0
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS orders (
@@ -49,7 +50,7 @@ SCHEMA = (
         status VARCHAR(16) NOT NULL,
         address VARCHAR(80) NOT NULL DEFAULT '',
         created INT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS payouts (
@@ -60,42 +61,42 @@ SCHEMA = (
         address VARCHAR(80) NOT NULL,
         status VARCHAR(16) NOT NULL,
         created INT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS admin_account (
-        id TINYINT NOT NULL PRIMARY KEY,
+        id INTEGER NOT NULL PRIMARY KEY,
         name VARCHAR(32) NOT NULL,
         salt VARCHAR(64) NOT NULL,
         pass_hash VARCHAR(128) NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS invites (
-        id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_name VARCHAR(32) NOT NULL,
         host_name VARCHAR(32) NOT NULL,
         coins INT NOT NULL,
         created INT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS checkins (
-        id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_name VARCHAR(32) NOT NULL,
         day VARCHAR(10) NOT NULL,
         coins INT NOT NULL,
         created INT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS recent_races (
-        id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         code VARCHAR(8) NOT NULL,
         odds INT NOT NULL,
         bet INT NOT NULL,
         won INT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS visits (
@@ -106,17 +107,17 @@ SCHEMA = (
         last_at INT NOT NULL,
         device VARCHAR(16) NOT NULL,
         PRIMARY KEY (day, ip)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS geo_cache (
         ip VARCHAR(64) NOT NULL PRIMARY KEY,
         region VARCHAR(80) NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS bet_history (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_name VARCHAR(32) NOT NULL,
         round_no INT NOT NULL,
         code VARCHAR(8) NOT NULL,
@@ -124,9 +125,8 @@ SCHEMA = (
         bet INT NOT NULL,
         won INT NOT NULL,
         bets_json VARCHAR(1024) NOT NULL,
-        created INT NOT NULL,
-        KEY user_recent (user_name, id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        created INT NOT NULL
+    )
     """,
 )
 
@@ -154,22 +154,74 @@ def configured():
     return bool(os.environ.get("MYSQL_HOST") and os.environ.get("MYSQL_USER") and os.environ.get("MYSQL_DATABASE"))
 
 
+class _Cursor:
+    def __init__(self, raw):
+        self._cur = raw.cursor()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._cur.close()
+        return False
+
+    def execute(self, sql, params=None):
+        sql = sql.replace("%s", "?")
+        if params is None:
+            self._cur.execute(sql)
+        else:
+            self._cur.execute(sql, params)
+        return self
+
+    def executemany(self, sql, seq):
+        self._cur.executemany(sql.replace("%s", "?"), seq)
+        return self
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+
+class _Conn:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self._raw.commit()
+            else:
+                self._raw.rollback()
+        finally:
+            self._raw.close()
+        return False
+
+    def cursor(self):
+        return _Cursor(self._raw)
+
+    def commit(self):
+        self._raw.commit()
+
+    def rollback(self):
+        self._raw.rollback()
+
+
 def connect():
-    if not configured():
-        raise RuntimeError("MySQL is not configured")
-    return pymysql.connect(
-        host=os.environ["MYSQL_HOST"],
-        port=int(os.environ.get("MYSQL_PORT") or 3306),
-        user=os.environ["MYSQL_USER"],
-        password=os.environ.get("MYSQL_PASSWORD") or "",
-        database=os.environ["MYSQL_DATABASE"],
-        charset="utf8mb4",
-        autocommit=False,
-        connect_timeout=8,
-        read_timeout=20,
-        write_timeout=20,
-        init_command="SET time_zone = '+00:00'",
-    )
+    DB_FILE.parent.mkdir(parents=True, exist_ok=True)
+    raw = sqlite3.connect(DB_FILE, timeout=10)
+    raw.execute("PRAGMA journal_mode=WAL").fetchone()
+    raw.execute("PRAGMA busy_timeout=5000")
+    raw.execute("PRAGMA synchronous=NORMAL")
+    return _Conn(raw)
 
 
 def _script(cur, sql):
@@ -187,9 +239,9 @@ def ensure():
             with conn.cursor() as cur:
                 for statement in SCHEMA:
                     _script(cur, statement)
-                _rename_users_table(cur)
-                _drop_blob_store(cur)
+                cur.execute("CREATE INDEX IF NOT EXISTS user_recent ON bet_history (user_name, id)")
             conn.commit()
+        _import_mysql_if_empty()
         _ready = True
 
 
@@ -202,60 +254,84 @@ def ping():
         conn.commit()
 
 
-def _rename_users_table(cur):
-    cur.execute("SHOW TABLES LIKE 'users'")
-    if cur.fetchone() is None:
-        return
-    cur.execute("SHOW COLUMNS FROM users LIKE 'name_key'")
-    if cur.fetchone() is None:
-        return
-    cur.execute("SELECT COUNT(*) FROM users")
-    old_rows = int(cur.fetchone()[0])
-    cur.execute("SHOW TABLES LIKE 'account'")
-    has_account = cur.fetchone() is not None
-    new_rows = 0
-    if has_account:
-        cur.execute("SELECT COUNT(*) FROM account")
-        new_rows = int(cur.fetchone()[0])
-    if old_rows and not new_rows:
-        if has_account:
-            cur.execute("DROP TABLE account")
-        cur.execute("RENAME TABLE users TO account")
-        return
-    if old_rows == 0:
-        cur.execute("DROP TABLE users")
+_COPY_TABLES = (
+    "account",
+    "orders",
+    "payouts",
+    "admin_account",
+    "invites",
+    "checkins",
+    "recent_races",
+    "visits",
+    "geo_cache",
+    "bet_history",
+)
 
 
-def _drop_blob_store(cur):
-    cur.execute("SHOW TABLES LIKE 'app_store'")
-    if cur.fetchone() is None:
+def _import_mysql_if_empty():
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM account")
+            if int(cur.fetchone()[0]):
+                return
+    if not configured():
         return
-    cur.execute("SELECT name, body FROM app_store")
-    docs = {}
-    for name, body in cur.fetchall():
-        try:
-            docs[name] = json.loads(body)
-        except ValueError:
-            continue
-    if _count(cur, "account") == 0 and isinstance(docs.get("users"), dict) and docs["users"]:
-        _replace_users(cur, docs["users"])
-    if _count(cur, "orders") == 0 and isinstance(docs.get("orders"), dict) and docs["orders"]:
-        _replace_orders(cur, docs["orders"])
-    if _count(cur, "payouts") == 0 and isinstance(docs.get("payouts"), dict) and docs["payouts"]:
-        _replace_payouts(cur, docs["payouts"])
-    if _count(cur, "admin_account") == 0 and isinstance(docs.get("admin"), dict) and docs["admin"].get("name"):
-        _write_admin(cur, docs["admin"])
-    if _count(cur, "invites") == 0 and isinstance(docs.get("invites"), list) and docs["invites"]:
-        _replace_invites(cur, docs["invites"])
-    if _count(cur, "checkins") == 0 and isinstance(docs.get("checkins"), list) and docs["checkins"]:
-        _replace_checkins(cur, docs["checkins"])
-    if _count(cur, "recent_races") == 0 and isinstance(docs.get("recent"), list) and docs["recent"]:
-        _replace_recent(cur, docs["recent"])
-    if _count(cur, "visits") == 0 and isinstance(docs.get("visits"), dict) and (docs["visits"].get("days") or {}):
-        _replace_visits(cur, docs["visits"])
-    if _count(cur, "geo_cache") == 0 and isinstance(docs.get("geo"), dict) and docs["geo"]:
-        _replace_geo(cur, docs["geo"])
-    _script(cur, "DROP TABLE app_store")
+    try:
+        import pymysql
+    except ImportError:
+        print("SQLite is empty and pymysql is not installed, so existing accounts were not copied")
+        return
+    try:
+        src = pymysql.connect(
+            host=os.environ["MYSQL_HOST"],
+            port=int(os.environ.get("MYSQL_PORT") or 3306),
+            user=os.environ["MYSQL_USER"],
+            password=os.environ.get("MYSQL_PASSWORD") or "",
+            database=os.environ["MYSQL_DATABASE"],
+            charset="utf8mb4",
+            autocommit=False,
+            connect_timeout=8,
+            read_timeout=20,
+            write_timeout=20,
+        )
+    except Exception as exc:
+        print(f"SQLite is empty and the old database could not be read: {exc.__class__.__name__}")
+        return
+    try:
+        loaded = _read_mysql(src)
+    finally:
+        src.close()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM account")
+            if int(cur.fetchone()[0]):
+                return
+            for table, columns, rows in loaded:
+                if not rows:
+                    continue
+                names = ", ".join(columns)
+                marks = ", ".join(["%s"] * len(columns))
+                cur.executemany(f"INSERT INTO {table} ({names}) VALUES ({marks})", rows)
+        conn.commit()
+    print("copied " + ", ".join(f"{table} {len(rows)}" for table, _columns, rows in loaded))
+
+
+def _read_mysql(src):
+    loaded = []
+    with src.cursor() as mcur:
+        for table in _COPY_TABLES:
+            mcur.execute("SHOW TABLES LIKE %s", (table,))
+            if mcur.fetchone() is None:
+                loaded.append((table, (), []))
+                continue
+            with connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"PRAGMA table_info({table})")
+                    columns = [row[1] for row in cur.fetchall()]
+            quoted = ", ".join(f"`{column}`" for column in columns)
+            mcur.execute(f"SELECT {quoted} FROM `{table}`")
+            loaded.append((table, columns, mcur.fetchall()))
+    return loaded
 
 
 def _read_file(path):
@@ -473,7 +549,8 @@ def _write_admin(cur, record):
     cur.execute(
         """
         INSERT INTO admin_account (id, name, salt, pass_hash) VALUES (1, %s, %s, %s)
-        ON DUPLICATE KEY UPDATE name=VALUES(name), salt=VALUES(salt), pass_hash=VALUES(pass_hash)
+        ON CONFLICT(id) DO UPDATE SET
+            name=excluded.name, salt=excluded.salt, pass_hash=excluded.pass_hash
         """,
         (record.get("name") or "", record.get("salt") or "", record.get("hash") or ""),
     )
@@ -865,6 +942,287 @@ def update_bot_coins(rows):
                 cleaned,
             )
         conn.commit()
+
+
+_DATA_TABLES = {
+    "account": {
+        "label": "账号",
+        "pk": ("name_key",),
+        "order": "name_key",
+        "hidden": ("salt", "pass_hash", "email_code"),
+        "editable": ("nickname", "avatar", "email", "coins", "stake", "checkin", "invited_by", "tron", "blocked", "email_pending"),
+        "ints": ("avatar", "coins", "stake", "created", "is_bot", "blocked"),
+        "floats": ("email_expires", "email_sent", "recover_sent"),
+        "deletable": False,
+    },
+    "orders": {
+        "label": "充值",
+        "pk": ("order_no",),
+        "order": "created DESC",
+        "hidden": (),
+        "editable": ("user_name", "yuan", "coins", "channel", "status", "address"),
+        "ints": ("yuan", "coins", "created"),
+        "floats": (),
+        "deletable": True,
+    },
+    "payouts": {
+        "label": "提现",
+        "pk": ("payout_id",),
+        "order": "created DESC",
+        "hidden": (),
+        "editable": ("user_name", "coins", "usdt", "address", "status"),
+        "ints": ("coins", "created"),
+        "floats": (),
+        "deletable": True,
+    },
+    "invites": {
+        "label": "邀请",
+        "pk": ("id",),
+        "order": "id DESC",
+        "hidden": (),
+        "editable": ("user_name", "host_name", "coins"),
+        "ints": ("id", "coins", "created"),
+        "floats": (),
+        "deletable": True,
+    },
+    "checkins": {
+        "label": "签到",
+        "pk": ("id",),
+        "order": "id DESC",
+        "hidden": (),
+        "editable": ("user_name", "day", "coins"),
+        "ints": ("id", "coins", "created"),
+        "floats": (),
+        "deletable": True,
+    },
+    "recent_races": {
+        "label": "最近开奖",
+        "pk": ("id",),
+        "order": "id DESC",
+        "hidden": (),
+        "editable": ("code", "odds", "bet", "won"),
+        "ints": ("id", "odds", "bet", "won"),
+        "floats": (),
+        "deletable": True,
+    },
+    "bet_history": {
+        "label": "下注记录",
+        "pk": ("id",),
+        "order": "id DESC",
+        "hidden": (),
+        "editable": ("user_name", "round_no", "code", "odds", "bet", "won", "bets_json"),
+        "ints": ("id", "round_no", "odds", "bet", "won", "created"),
+        "floats": (),
+        "deletable": True,
+    },
+    "visits": {
+        "label": "访问",
+        "pk": ("day", "ip"),
+        "order": "day DESC",
+        "hidden": (),
+        "editable": ("hits", "device"),
+        "ints": ("hits", "first_at", "last_at"),
+        "floats": (),
+        "deletable": True,
+    },
+    "geo_cache": {
+        "label": "地区缓存",
+        "pk": ("ip",),
+        "order": "ip",
+        "hidden": (),
+        "editable": ("region",),
+        "ints": (),
+        "floats": (),
+        "deletable": True,
+    },
+}
+
+_DATA_LABELS = {
+    "name_key": "账号键", "name": "账号", "nickname": "昵称", "avatar": "头像", "email": "邮箱",
+    "coins": "金币", "stake": "注码", "checkin": "签到日", "created": "创建", "is_bot": "机器人",
+    "invited_by": "邀请人", "tron": "波场地址", "blocked": "停用", "email_pending": "待绑邮箱",
+    "email_expires": "验证到期", "email_sent": "验证发送", "recover_sent": "找回发送",
+    "order_no": "单号", "user_name": "用户", "yuan": "金额", "channel": "渠道", "status": "状态",
+    "address": "地址", "payout_id": "单号", "usdt": "USDT", "id": "编号", "host_name": "邀请人",
+    "day": "日期", "code": "组合", "odds": "赔率", "bet": "下注", "won": "赢得",
+    "round_no": "场次", "bets_json": "下注明细", "ip": "IP", "hits": "次数",
+    "first_at": "首次", "last_at": "最后", "device": "设备", "region": "地区",
+}
+
+
+def _data_spec(table):
+    return _DATA_TABLES.get(str(table or ""))
+
+
+def _data_columns(cur, table):
+    spec = _DATA_TABLES[table]
+    cur.execute(f"PRAGMA table_info({table})")
+    hidden = set(spec["hidden"])
+    return [row[1] for row in cur.fetchall() if row[1] not in hidden]
+
+
+def _data_value(spec, field, value):
+    if field in spec["ints"]:
+        number = int(value)
+        if field == "coins" and not 0 <= number <= 100_000_000:
+            raise ValueError("金币超出范围")
+        if field == "blocked" and number not in (0, 1):
+            raise ValueError("停用只能填 0 或 1")
+        if field == "yuan" and not 0 <= number <= 1_000_000:
+            raise ValueError("金额超出范围")
+        return number
+    if field in spec["floats"]:
+        return float(value)
+    text = str(value if value is not None else "")
+    cap = 1024 if field == "bets_json" else 200
+    if len(text) > cap:
+        raise ValueError("内容太长")
+    return text
+
+
+def _data_key(spec, key):
+    if not isinstance(key, dict):
+        raise ValueError("没有选中这一行")
+    found = []
+    for field in spec["pk"]:
+        if field not in key or key[field] in ("", None):
+            raise ValueError("没有选中这一行")
+        found.append(_data_value(spec, field, key[field]))
+    return found
+
+
+def data_overview():
+    ensure()
+    size = DB_FILE.stat().st_size if DB_FILE.is_file() else 0
+    tables = []
+    with connect() as conn:
+        with conn.cursor() as cur:
+            for name, spec in _DATA_TABLES.items():
+                cur.execute(f"SELECT COUNT(*) FROM {name}")
+                tables.append({"name": name, "label": spec["label"], "count": int(cur.fetchone()[0])})
+        conn.commit()
+    return {"file": "data/racing.sqlite", "bytes": size, "tables": tables}
+
+
+def data_page(table, query="", offset=0, limit=40):
+    spec = _data_spec(table)
+    if spec is None:
+        return None
+    try:
+        offset = max(0, int(offset))
+    except (TypeError, ValueError):
+        offset = 0
+    limit = 40
+    text = str(query or "").strip()[:40]
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            columns = _data_columns(cur, table)
+            where = ""
+            params = []
+            if text:
+                where = "WHERE " + " OR ".join(f"CAST({column} AS TEXT) LIKE ?" for column in columns)
+                params = [f"%{text}%"] * len(columns)
+            cur.execute(f"SELECT COUNT(*) FROM {table} {where}", params)
+            total = int(cur.fetchone()[0])
+            names = ", ".join(columns)
+            cur.execute(
+                f"SELECT {names} FROM {table} {where} ORDER BY {spec['order']} LIMIT ? OFFSET ?",
+                params + [limit, offset],
+            )
+            rows = []
+            for raw in cur.fetchall():
+                item = {}
+                for column, value in zip(columns, raw):
+                    if column in spec["ints"] and value is not None:
+                        value = int(value)
+                    elif column in spec["floats"] and value is not None:
+                        value = float(value)
+                    item[column] = value
+                rows.append(item)
+        conn.commit()
+    return {
+        "label": spec["label"],
+        "columns": [
+            {"name": column, "label": _DATA_LABELS.get(column, column), "editable": column in spec["editable"]}
+            for column in columns
+        ],
+        "pk": list(spec["pk"]),
+        "deletable": spec["deletable"],
+        "rows": rows,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+    }
+
+
+def data_save(table, key, values):
+    spec = _data_spec(table)
+    if spec is None:
+        return "没有这张表", {}
+    if not isinstance(values, dict):
+        return "没有要改的内容", {}
+    try:
+        chosen = _data_key(spec, key)
+        applied = {}
+        for field in spec["editable"]:
+            if field in values:
+                applied[field] = _data_value(spec, field, values[field])
+    except ValueError as exc:
+        return str(exc), {}
+    if not applied:
+        return "没有要改的内容", {}
+    assignments = ", ".join(f"{field}=?" for field in applied)
+    where = " AND ".join(f"{field}=?" for field in spec["pk"])
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE {table} SET {assignments} WHERE {where}",
+                list(applied.values()) + chosen,
+            )
+            changed = cur.rowcount
+        conn.commit()
+    if changed <= 0:
+        return "没有这一行", {}
+    return "", applied
+
+
+def data_delete(table, key):
+    spec = _data_spec(table)
+    if spec is None:
+        return "没有这张表"
+    if not spec["deletable"]:
+        return "这张表不能在这里删除"
+    try:
+        chosen = _data_key(spec, key)
+    except ValueError as exc:
+        return str(exc)
+    where = " AND ".join(f"{field}=?" for field in spec["pk"])
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"DELETE FROM {table} WHERE {where}", chosen)
+            changed = cur.rowcount
+        conn.commit()
+    if changed <= 0:
+        return "没有这一行"
+    return ""
+
+
+def backup_bytes():
+    ensure()
+    source = sqlite3.connect(DB_FILE)
+    handle = tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False)
+    handle.close()
+    copy = sqlite3.connect(handle.name)
+    try:
+        source.backup(copy)
+        copy.close()
+        return Path(handle.name).read_bytes()
+    finally:
+        source.close()
+        Path(handle.name).unlink(missing_ok=True)
 
 
 def recent_for(user_name, limit=10):
