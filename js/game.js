@@ -318,6 +318,12 @@ function apply(next) {
   rememberRace(next);
   next.recent = readRecent();
   state = next;
+  if (next.phase === "bet") {
+    leftFinishRound = 0;
+    window.clearTimeout(leaveTimer);
+  } else if (next.phase === "result" && leftFinishRound !== next.round) {
+    scheduleLeave(Math.max(0, Number(next.remain) || 0) * 1000);
+  }
   syncFilm();
   showFinish();
   const sig = JSON.stringify([next.phase, next.round, next.board, next.seats, next.winner, next.lines, next.recent, next.feed, note]);
@@ -354,7 +360,44 @@ function atFinish() {
   return state.phase === "race" && state.remain <= 0.35;
 }
 
+function scheduleLeave(ms) {
+  window.clearTimeout(leaveTimer);
+  if (!state) return;
+  const round = state.round;
+  leaveTimer = window.setTimeout(() => {
+    if (!state || state.round !== round || state.phase === "bet") return;
+    leaveFinish();
+  }, Math.max(0, ms));
+}
+
+function leaveFinish() {
+  if (!state || state.phase === "bet" || leftFinishRound === state.round) return;
+  leftFinishRound = state.round;
+  filmHold = "";
+  window.clearTimeout(filmTimer);
+  stillEl.hidden = true;
+  finishEl.hidden = true;
+  finishEl.innerHTML = "";
+  finishEl.classList.remove("flash");
+  filmEl.onload = null;
+  if (filmEl.dataset.file !== "gate.png") {
+    filmEl.dataset.file = "gate.png";
+    filmEl.src = "assets/races/gate.png";
+  }
+  render();
+}
+
+function pastFinish() {
+  return !!(state && leftFinishRound === state.round && state.phase !== "bet");
+}
+
 function showFinish() {
+  if (state && leftFinishRound === state.round) {
+    finishEl.hidden = true;
+    finishEl.innerHTML = "";
+    finishEl.classList.remove("flash");
+    return;
+  }
   if (!atFinish()) {
     finishEl.hidden = true;
     finishEl.innerHTML = "";
@@ -569,9 +612,6 @@ function preloadFilms() {
     }).catch(() => {}).finally(pump);
   }
   pump();
-  pump();
-  pump();
-  pump();
 }
 
 function raceFilmSrc(code) {
@@ -579,6 +619,8 @@ function raceFilmSrc(code) {
 }
 let filmHold = "";
 let filmTimer = 0;
+let leaveTimer = 0;
+let leftFinishRound = 0;
 
 function filmKey() {
   const code = state && state.winner && state.winner.code;
@@ -588,6 +630,7 @@ function filmKey() {
 function holdFinish() {
   if (!state || !state.winner || state.phase === "bet") return;
   filmHold = filmKey();
+  if (state.phase !== "result") scheduleLeave(4200);
   rememberRace(state, true);
   state.recent = readRecent();
   syncFilm();
@@ -634,7 +677,7 @@ function syncFilm() {
   if (!state) return;
   const code = state.winner && state.winner.code;
   const key = filmKey();
-  if (state.phase === "bet") {
+  if (state.phase === "bet" || leftFinishRound === state.round) {
     preloadFilms();
     filmHold = "";
     window.clearTimeout(filmTimer);
@@ -728,7 +771,7 @@ function renderRecent() {
 }
 
 function setCallout() {
-  if (state.phase === "bet") {
+  if (state.phase === "bet" || pastFinish()) {
     if (calloutEl.dataset.mode === "bet") return;
     calloutEl.dataset.mode = "bet";
     calloutEl.className = "callout blink";
@@ -750,7 +793,8 @@ function setCallout() {
 
 function render() {
   document.querySelector("#race-no").textContent = fill("table", state.table || 1) + " · " + fill("race", state.round);
-  document.querySelector("#phase-label").textContent = t(state.phase === "bet" ? "phaseBet" : state.phase === "race" ? "phaseRace" : "phaseResult");
+  const phase = pastFinish() ? "bet" : state.phase;
+  document.querySelector("#phase-label").textContent = t(phase === "bet" ? "phaseBet" : phase === "race" ? "phaseRace" : "phaseResult");
   setCallout();
 
   paintBoard();
@@ -760,20 +804,29 @@ function render() {
   paintCoins(seat().medals);
   renderRecent();
 
-  document.querySelector("#lock").hidden = state.phase !== "bet";
-  document.querySelector("#refund").hidden = state.phase !== "bet";
-  document.querySelector("#next").hidden = state.phase !== "result";
-  document.querySelector("#refill").hidden = !(state.phase === "bet" && seat().medals === 0);
+  document.querySelector("#lock").hidden = phase !== "bet";
+  document.querySelector("#refund").hidden = phase !== "bet";
+  document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
+  document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0);
 }
 
+let stateBusy = false;
+
 async function refresh() {
-  const mine = ++stateGen;
+  if (stateBusy) return;
+  stateBusy = true;
+  const mine = stateGen;
   const token = clientToken();
-  const response = await fetch("/api/state", { headers: { "X-Token": token, "X-Client": clientId() } });
-  const next = await response.json();
-  if (mine !== stateGen) return;
-  if (kickAside(next, token)) return;
-  apply(next);
+  try {
+    const response = await fetch("/api/state", { headers: { "X-Token": token, "X-Client": clientId() } });
+    const next = await response.json();
+    if (mine !== stateGen) return;
+    if (kickAside(next, token)) return;
+    apply(next);
+  } catch (error) {
+  } finally {
+    stateBusy = false;
+  }
 }
 
 function paintTimer() {
@@ -790,7 +843,7 @@ function paintTimer() {
 
 function cellClass(cell) {
   const mine = seat().bets[cell.code] || 0;
-  const win = state.phase === "result" && state.winner && state.winner.code === cell.code;
+  const win = state.phase === "result" && !pastFinish() && state.winner && state.winner.code === cell.code;
   return [mine ? "active" : "", win ? "win" : ""].filter(Boolean).join(" ");
 }
 
