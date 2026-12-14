@@ -155,6 +155,10 @@ const boardEl = document.querySelector("#board");
 const filmEl = document.querySelector("#film");
 const stillEl = document.querySelector("#film-still");
 const gallop = new Audio("assets/races/run.mp3");
+const warn = new Audio("assets/races/warn.wav");
+warn.preload = "auto";
+warn.volume = 0.8;
+let warnSecond = -1;
 const coinHit = new Audio("assets/races/coin-hit.wav");
 coinHit.preload = "auto";
 const betDing = new Audio("assets/races/bet-ding.wav");
@@ -175,6 +179,19 @@ function stopWinSounds() {
   });
 }
 
+function stopWarn() {
+  warnSecond = -1;
+  warn.pause();
+  try { warn.currentTime = 0; } catch (error) {}
+}
+
+function playWarnTick(seconds) {
+  if (warnSecond === seconds) return;
+  warnSecond = seconds;
+  try { warn.currentTime = 0; } catch (error) {}
+  warn.play().catch(() => {});
+}
+
 function unlockWinSounds() {
   const audio = winSounds.fireworks;
   audio.play().then(() => {
@@ -188,6 +205,10 @@ function unlockWinSounds() {
   betDing.play().then(() => {
     betDing.pause();
     betDing.currentTime = 0;
+  }).catch(() => {});
+  warn.play().then(() => {
+    warn.pause();
+    warn.currentTime = 0;
   }).catch(() => {});
 }
 
@@ -846,11 +867,14 @@ function paintTimer() {
   if (!state || state.phase !== "bet") {
     el.textContent = "";
     el.classList.remove("warn");
+    stopWarn();
     return;
   }
   const seconds = Math.max(0, Math.ceil(state.remain));
   el.textContent = String(seconds);
   el.classList.toggle("warn", seconds <= 10);
+  if (soundOn && seconds >= 1 && seconds <= 5) playWarnTick(seconds);
+  else stopWarn();
 }
 
 function cellClass(cell) {
@@ -1724,7 +1748,12 @@ function applySound() {
     gallop.pause();
     stopWinSounds();
     clearCoinHits();
+    stopWarn();
     return;
+  }
+  if (state && state.phase === "bet") {
+    const seconds = Math.max(0, Math.ceil(state.remain));
+    if (seconds >= 1 && seconds <= 5) playWarnTick(seconds);
   }
   if (state && state.phase === "race" && state.remain > 0.35 && !atFinish()) gallop.play().catch(() => {});
 }

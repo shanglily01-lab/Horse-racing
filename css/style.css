@@ -324,14 +324,22 @@ h1 {
   font-display: swap;
 }
 #timer {
-  min-height: 28px;
+  position: absolute;
+  top: 50%;
+  left: calc(50% + 100% / 3);
+  z-index: 6;
+  margin: 0;
+  transform: translate(-50%, -50%);
   font-family: "DSEG7", monospace;
   font-size: 26px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
   color: #ffe500;
+  text-shadow: 1px 0 0 #1a1208, -1px 0 0 #1a1208, 0 1px 0 #1a1208, 0 -1px 0 #1a1208;
+  pointer-events: none;
 }
+#timer:empty { display: none; }
 #timer.warn { color: #f80000; }
 
 .track {
