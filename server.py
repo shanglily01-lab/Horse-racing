@@ -69,7 +69,7 @@ class Handler(SimpleHTTPRequestHandler):
             elif path == "/api/refund":
                 message = slips.refund(key, room.table, room.id)
             elif path == "/api/close":
-                message = room.table.close_now()
+                message = "This table waits for the countdown"
             elif path == "/api/next":
                 message = room.table.next_round()
             else:

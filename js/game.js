@@ -4,7 +4,7 @@ const TEXT = {
     eyebrow: "QUINELLA", title: "HORSE RACING", login: "LOGIN", register: "REGISTER",
     name: "NAME", password: "PASSWORD", noAccount: "If you don't have an account",
     haveAccount: "Already have an account", cancel: "CANCEL", save: "SAVE",
-    clear: "CLEAR", start: "START", next: "NEXT", claim: "Claim 500", coins: "COINS:",
+    clear: "CLEAR", next: "NEXT", claim: "Claim 500", coins: "COINS:",
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
     changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
     remember: "Remember password",
@@ -49,7 +49,7 @@ const TEXT = {
     eyebrow: "连赢", title: "赛马", login: "登录", register: "注册",
     name: "名字", password: "密码", noAccount: "如果没有账号",
     haveAccount: "已有账号", cancel: "取消", save: "保存",
-    clear: "撤回", start: "开跑", next: "下一场", claim: "领取 500", coins: "金币:",
+    clear: "撤回", next: "下一场", claim: "领取 500", coins: "金币:",
     nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
     changePassword: "修改密码", currentPassword: "当前密码", newPassword: "新密码", confirmPassword: "再输入一次",
     remember: "记住密码",
@@ -124,6 +124,7 @@ const MESSAGES = {
   "Log in again": "请重新登录",
   "That action is not allowed": "这个操作不行",
   "Betting is closed": "已经封盘",
+  "This table waits for the countdown": "这桌要等倒计时结束才开跑",
   "This race is still on": "这局还没结束",
   "That bet is not allowed": "这个下注不行",
   "1000 coins max on one cell": "一格最多 1000",
@@ -318,9 +319,9 @@ function apply(next) {
   rememberRace(next);
   next.recent = readRecent();
   state = next;
-  if (next.phase === "bet") {
+  if (next.phase === "bet" || (next.phase === "race" && Number(next.remain) > 0.35)) {
     leftFinishRound = 0;
-    window.clearTimeout(leaveTimer);
+    if (next.phase === "bet") window.clearTimeout(leaveTimer);
   } else if (next.phase === "result" && leftFinishRound !== next.round) {
     scheduleLeave(Math.max(0, Number(next.remain) || 0) * 1000);
   }
@@ -372,6 +373,7 @@ function scheduleLeave(ms) {
 
 function leaveFinish() {
   if (!state || state.phase === "bet" || leftFinishRound === state.round) return;
+  if (state.phase === "race" && state.remain > 0.35 && filmHold !== filmKey()) return;
   leftFinishRound = state.round;
   filmHold = "";
   window.clearTimeout(filmTimer);
@@ -589,6 +591,7 @@ const FILM_MS = {
   "4-5": 25610, "4-6": 26000, "5-6": 25740,
 };
 const filmBlob = {};
+const filmData = {};
 
 function preloadFilms() {
   if (preloadFilms.started) return;
@@ -603,6 +606,7 @@ function preloadFilms() {
       if (!res.ok) throw new Error("film");
       return res.blob();
     }).then((blob) => {
+      filmData[code] = blob;
       const url = URL.createObjectURL(blob);
       filmBlob[code] = url;
       const warm = new Image();
@@ -612,10 +616,15 @@ function preloadFilms() {
     }).catch(() => {}).finally(pump);
   }
   pump();
+  pump();
+  pump();
+  pump();
 }
 
 function raceFilmSrc(code) {
-  return filmBlob[code] || `assets/races/${code}.gif`;
+  const blob = filmData[code];
+  if (!blob) return `assets/races/${code}.gif`;
+  return URL.createObjectURL(blob);
 }
 let filmHold = "";
 let filmTimer = 0;
@@ -677,7 +686,8 @@ function syncFilm() {
   if (!state) return;
   const code = state.winner && state.winner.code;
   const key = filmKey();
-  if (state.phase === "bet" || leftFinishRound === state.round) {
+  const racing = state.phase === "race" && state.remain > 0.35 && filmHold !== key;
+  if (!racing && (state.phase === "bet" || leftFinishRound === state.round)) {
     preloadFilms();
     filmHold = "";
     window.clearTimeout(filmTimer);
@@ -685,6 +695,7 @@ function syncFilm() {
     filmEl.onload = null;
     if (filmEl.dataset.file !== "gate.png") {
       filmEl.dataset.file = "gate.png";
+      filmEl.dataset.play = "";
       filmEl.src = "assets/races/gate.png";
     }
     return;
@@ -692,11 +703,13 @@ function syncFilm() {
   const pinned = filmHold === key && code;
   if (!pinned && state.phase === "race" && code && state.remain > 0.35) {
     const file = `${code}.gif`;
-    if (filmEl.dataset.file === file) return;
+    const play = `${state.round}:${file}`;
+    if (filmEl.dataset.play === play) return;
     prepareStillLater(code, key);
     stillEl.hidden = true;
     filmEl.onload = null;
     filmEl.dataset.file = file;
+    filmEl.dataset.play = play;
     filmEl.src = raceFilmSrc(code);
     window.clearTimeout(filmTimer);
     const wait = Math.max(0, (FILM_MS[code] || 26000) - 200);
@@ -804,7 +817,6 @@ function render() {
   paintCoins(seat().medals);
   renderRecent();
 
-  document.querySelector("#lock").hidden = phase !== "bet";
   document.querySelector("#refund").hidden = phase !== "bet";
   document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
   document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0);
@@ -1020,7 +1032,6 @@ document.querySelector("#refund").addEventListener("click", () => {
   leadBets = null;
   post("/api/refund", { seat: seat().id });
 });
-document.querySelector("#lock").addEventListener("click", () => post("/api/close"));
 document.querySelector("#next").addEventListener("click", () => post("/api/next"));
 document.querySelector("#refill").addEventListener("click", () => post("/api/refill", { seat: seat().id }));
 
@@ -1049,9 +1060,9 @@ const profileInput = document.querySelector("#profile-input");
 const profileError = document.querySelector("#profile-error");
 let profileKind = "nickname";
 let selectedAvatar = 1;
-let selectedYuan = 10;
+let selectedYuan = 30;
 let selectedChannel = "alipay";
-const YUAN_PACKS = [10, 30, 50, 100, 200, 300];
+const YUAN_PACKS = [30, 50, 100, 200, 300];
 const PAY_CHANNELS = [
   { id: "alipay", label: "支付宝" },
   { id: "wechat", label: "微信" },
@@ -1351,7 +1362,7 @@ function openProfile(kind) {
     document.querySelector("#withdraw-note").textContent = t("withdrawTip");
   }
   if (kind === "deposit") {
-    selectedYuan = 10;
+    selectedYuan = 30;
     selectedChannel = "alipay";
     paintDeposit();
     document.querySelector("#deposit-note").textContent = t("payTip");

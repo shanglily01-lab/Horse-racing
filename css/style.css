@@ -784,12 +784,11 @@ h1 {
 
 .bar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 1fr auto;
   align-items: center;
   padding: 8px 16px;
 }
 .bar .side { justify-self: start; }
-.bar .center { justify-self: center; }
 .coins {
   justify-self: end;
   display: flex;
@@ -871,17 +870,6 @@ h1 {
   border-color: #7a7a7a;
   color: #2b2b2b;
 }
-#lock {
-  min-width: 124px;
-  min-height: 42px;
-  padding: 8px 22px;
-  font-size: 16px;
-  background: linear-gradient(180deg, #ffe56a 0%, #e6b400 100%);
-  border-color: #c99600;
-  color: #3a2a00;
-}
-#lock svg { width: 16px; height: 16px; fill: currentColor; }
-
 @media (max-width: 480px) {
   body {
     padding-left: env(safe-area-inset-left);
@@ -920,12 +908,6 @@ h1 {
   .bar { padding: 8px; column-gap: 6px; }
   .actions { gap: 6px; }
   #refund, #next { min-width: 64px; padding: 6px 8px; }
-  #lock {
-    min-width: 96px;
-    min-height: 40px;
-    padding: 6px 14px;
-    font-size: 15px;
-  }
   .coins { font-size: 12px; gap: 3px; }
   .coins b { font-size: 15px; }
   .coins .coin-mark { width: 14px; height: 14px; }
