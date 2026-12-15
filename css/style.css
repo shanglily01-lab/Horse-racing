@@ -501,7 +501,7 @@ h1 {
   align-items: center;
   height: 44px;
   width: max-content;
-  animation: banner-run 12s linear 1 forwards;
+  animation: banner-run 12s linear infinite;
 }
 .win-banner .lane { display: flex; align-items: center; flex: none; height: 44px; }
 .win-banner .hit {
@@ -793,7 +793,7 @@ h1 {
 }
 .recent p {
   display: grid;
-  grid-template-columns: 76px 1fr 1fr 1fr;
+  grid-template-columns: 52px 68px 1fr 1fr 1fr;
   align-items: baseline;
   margin: 10px 0 0;
 }
@@ -803,14 +803,15 @@ h1 {
   font-weight: 650;
   text-align: right;
 }
-.recent p span:first-child { text-align: left; color: #fff; }
+.recent p span:first-child,
+.recent p span:nth-child(2) { text-align: left; color: #fff; }
 .recent p span.hit { color: #d61e6b; }
 .recent .head {
   margin: 0;
   padding: 2px 0 6px;
   background: transparent;
 }
-.recent .head span {
+.recent p.head span {
   color: #8fb4c8;
   font-size: 12px;
   letter-spacing: 0.08em;
@@ -947,7 +948,7 @@ h1 {
   .coins .coin-mark { width: 14px; height: 14px; }
   .recent { padding: 8px 10px 12px; }
   .recent > span { font-size: 14px; }
-  .recent p { grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .recent p { grid-template-columns: 36px 52px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
   .recent p span { font-size: 15px; }
   .user-menu { max-width: calc(100vw - 24px); }
   .auth-hint { flex-wrap: wrap; }

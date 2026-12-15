@@ -15,7 +15,7 @@ const TEXT = {
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
     checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
     stakeHint: "Bet size: 1–300",
-    last10: "LAST 10 ODDS", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
+    last10: "LAST 10 ODDS", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
     bannerWon: "{name} won {n}", someone: "Someone",
     phaseBet: "Bet", phaseRace: "Running", phaseResult: "Result",
@@ -60,7 +60,7 @@ const TEXT = {
     copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
     checkinDone: "今天已经签过了", checkinBtn: "签到", perTap: "每次金币",
     stakeHint: "单次下注设置：1～300",
-    last10: "近 10 场", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
+    last10: "近 10 场", roundCol: "场次", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
     bannerWon: "{name} 赢得 {n}", someone: "有人",
     phaseBet: "下注", phaseRace: "开跑", phaseResult: "结算",
@@ -880,6 +880,13 @@ function fuseRecent(local, remote, table, current) {
   return trimmed;
 }
 
+function recentRound(row) {
+  const tail = String((row && row.id) || "").split("-").pop();
+  if (/^\d+$/.test(tail)) return tail;
+  if (row && row.round != null) return String(row.round);
+  return "";
+}
+
 function renderRecent() {
   const recent = state.recent || [];
   const box = document.querySelector("#recent");
@@ -892,11 +899,11 @@ function renderRecent() {
   const rows = recent.map((row) => {
     const bet = row.bet || 0;
     const won = row.won || 0;
-    return `<p><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span></p>`;
+    return `<p><span>${recentRound(row)}</span><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span></p>`;
   }).join("");
   box.innerHTML = `
     <span>${t("last10")}</span>
-    <p class="head"><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span></p>
+    <p class="head"><span>${t("roundCol")}</span><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span></p>
     ${rows}`;
 }
 
@@ -1003,11 +1010,12 @@ function escapeHtml(text) {
 
 function paintBanner() {
   const el = document.querySelector("#win-banner");
-  const feed = ((state && state.feed) || []).filter((row) => row.won > 0);
-  const latestRound = feed.reduce((max, row) => Math.max(max, row.round || 0), 0);
-  const crowd = latestRound ? feed.filter((row) => (row.round || 0) === latestRound) : feed;
+  const round = Number(state && state.round) || 0;
+  const crowd = ((state && state.feed) || []).filter((row) => row.won > 0 && Number(row.round) === round);
   const mineRace = ((state && state.recent) || [])[0];
-  const wins = crowd.concat(mineRace && mineRace.won > 0 ? [mineRace] : []);
+  const mineRound = Number(String((mineRace && mineRace.id) || "").split("-").pop());
+  const mine = mineRace && mineRace.won > 0 && mineRound === round ? mineRace : null;
+  const wins = crowd.concat(mine ? [mine] : []);
   const name = (profile && (profile.display || profile.name)) || t("someone");
   const sig = `${lang}|${name}|${wins.map((row) => `${row.name || ""}:${row.won}`).join(",")}`;
   if (el.dataset.sig === sig) return;
