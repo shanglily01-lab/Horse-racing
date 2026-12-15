@@ -338,7 +338,7 @@ function apply(next) {
   }
   const previous = state;
   rememberRace(next);
-  next.recent = fuseRecent(readRecent(), next.recent, next.table || 1);
+  next.recent = fuseRecent(readRecent(), next.recent, next.table || 1, next);
   state = next;
   if (next.phase === "bet" || (next.phase === "race" && Number(next.remain) > 0.35)) {
     leftFinishRound = 0;
@@ -801,12 +801,24 @@ function rememberRace(next, finished) {
   const existing = rows.find((row) => row.id === id);
   if (existing) {
     let changed = false;
-    if (won > (Number(existing.won) || 0)) {
+    if (existing.code !== next.winner.code || Number(existing.odds) !== Number(next.winner.odds)) {
+      existing.code = next.winner.code;
+      existing.odds = next.winner.odds;
+      existing.bet = bet;
+      existing.won = won;
+      changed = true;
+    } else if (won > (Number(existing.won) || 0)) {
       existing.won = won;
       if (bet > 0) existing.bet = bet;
       changed = true;
     } else if (bet > (Number(existing.bet) || 0)) {
       existing.bet = bet;
+      changed = true;
+    }
+    const index = rows.indexOf(existing);
+    if (index > 0) {
+      rows.splice(index, 1);
+      rows.unshift(existing);
       changed = true;
     }
     if (changed) saveRecent(rows);
@@ -817,39 +829,53 @@ function rememberRace(next, finished) {
   saveRecent(rows);
 }
 
-function fuseRecent(local, remote, table) {
-  const rows = Array.isArray(local) ? local.map((row) => Object.assign({}, row)) : [];
+function fuseRecent(local, remote, table, current) {
+  const localRows = Array.isArray(local) ? local : [];
+  const rows = [];
+  const seen = new Set();
   let changed = false;
   (Array.isArray(remote) ? remote : []).forEach((row) => {
     if (!row || row.round == null) return;
     const id = `${table || 1}-${row.round}`;
-    const won = Number(row.won) || 0;
-    const bet = Number(row.bet) || 0;
-    const found = rows.find((item) => item.id === id);
-    if (!found) {
-      rows.push({ id, code: row.code, odds: row.odds, bet, won });
-      changed = true;
-      return;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const prev = localRows.find((item) => item && item.id === id);
+    let code = row.code;
+    let odds = row.odds;
+    let bet = Number(row.bet) || 0;
+    let won = Number(row.won) || 0;
+    if (prev && prev.code === code && Number(prev.odds) === Number(odds)) {
+      const prevWon = Number(prev.won) || 0;
+      const prevBet = Number(prev.bet) || 0;
+      if (prevWon > won) {
+        won = prevWon;
+        if (prevBet > 0) bet = prevBet;
+      } else if (won === prevWon && prevBet > bet) {
+        bet = prevBet;
+      }
     }
-    if (won > (Number(found.won) || 0)) {
-      found.won = won;
-      if (bet > 0) found.bet = bet;
-      changed = true;
-    } else if (bet > (Number(found.bet) || 0)) {
-      found.bet = bet;
-      changed = true;
-    }
-    if (row.code && found.code !== row.code) {
-      found.code = row.code;
-      changed = true;
-    }
-    if (row.odds && Number(found.odds) !== Number(row.odds)) {
-      found.odds = row.odds;
+    const next = { id, code, odds, bet, won };
+    rows.push(next);
+    if (!prev || prev.code !== next.code || Number(prev.odds) !== Number(next.odds) || Number(prev.bet) !== next.bet || Number(prev.won) !== next.won) {
       changed = true;
     }
   });
-  rows.sort((a, b) => (Number(String(b.id).split("-").pop()) || 0) - (Number(String(a.id).split("-").pop()) || 0));
-  const trimmed = rows.slice(0, 10);
+  if (current && current.winner) {
+    const ended = current.phase === "result" || (current.phase === "race" && Number(current.remain) <= 0.35);
+    const id = `${table || 1}-${current.round}`;
+    if (ended && !seen.has(id)) {
+      const prev = localRows.find((item) => item && item.id === id);
+      if (prev) {
+        rows.unshift(Object.assign({}, prev));
+        seen.add(id);
+        changed = true;
+      }
+    }
+  }
+  const trimmed = (rows.length ? rows : localRows).slice(0, 10);
+  const before = localRows.map((row) => row && row.id).join(",");
+  const after = trimmed.map((row) => row && row.id).join(",");
+  if (before !== after) changed = true;
   if (changed) saveRecent(trimmed);
   return trimmed;
 }

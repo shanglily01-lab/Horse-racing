@@ -823,6 +823,22 @@ def coins_of(name_key):
     return int(row[0])
 
 
+def display_name(name_key):
+    name_key = str(name_key or "").strip().lower()
+    if not name_key:
+        return ""
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT name, nickname FROM account WHERE name_key=%s", (name_key,))
+            row = cur.fetchone()
+        conn.commit()
+    if row is None:
+        return ""
+    nick = str(row[1] or "").strip()
+    return nick or str(row[0] or "")
+
+
 def load_bots():
     ensure()
     with connect() as conn:

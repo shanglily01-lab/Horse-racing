@@ -3,6 +3,7 @@
 import threading
 
 import db
+import telegram
 from engine import CELL_CAP, CODES, START_MEDALS
 
 _lock = threading.Lock()
@@ -126,11 +127,23 @@ def _sync(payload, table_id):
                 slip["medals"] += gained
                 slip["paid"] = round_no
                 payouts.append((key, slip["medals"], bets, code, odds, gained))
+    won_rows = []
+    race_code = ""
+    race_odds = 0
     for key, medals_now, bets, code, odds, gained in payouts:
+        race_code = code
+        race_odds = odds
+        if gained > 0 and key and not str(key).startswith("guest:"):
+            won_rows.append((key, int(gained)))
         try:
             _store(key, medals_now)
             if key and not str(key).startswith("guest:"):
                 db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
+        except Exception:
+            pass
+    if won_rows:
+        try:
+            telegram.announce(table_id, round_no, race_code, race_odds, won_rows)
         except Exception:
             pass
 
