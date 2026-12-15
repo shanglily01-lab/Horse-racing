@@ -96,7 +96,7 @@ def _deal(table, payload, slot, roster=None):
     busy = _busy_names(slot["id"])
     ready = [
         bot for bot in (roster if roster is not None else accounts.bot_roster())
-        if bot["coins"] >= bot["stake"] * 3 and bot["name"].lower() not in busy
+        if bot["coins"] >= 15 and bot["name"].lower() not in busy
     ]
     random.shuffle(ready)
     chosen = ready[:PICK]
@@ -109,13 +109,18 @@ def _deal(table, payload, slot, roster=None):
     seated = {}
     for seat_id, bot in enumerate(chosen, start=2):
         coins = bot["coins"]
-        stake = bot["stake"]
         table.set_medals(seat_id, coins)
-        count = random.randint(3, min(6, coins // stake))
+        count = random.randint(3, min(6, coins // 5))
+        left = coins
         for odds in _pick_odds(count):
             code = code_by_odds.get(odds)
-            if code:
-                table.bet(seat_id, code, stake)
+            if not code or left < 5:
+                continue
+            amount = random.choice((5, 10))
+            if amount > left:
+                amount = 5
+            table.bet(seat_id, code, amount)
+            left -= amount
         seated[seat_id] = {"name": bot["name"], "nick": bot.get("nickname") or bot["name"]}
     slot["seat_bots"] = seated
     slot["played_round"] = payload["round"]
