@@ -1011,20 +1011,20 @@ function escapeHtml(text) {
 function paintBanner() {
   const el = document.querySelector("#win-banner");
   const round = Number(state && state.round) || 0;
-  const crowd = ((state && state.feed) || []).filter((row) => row.won > 0 && Number(row.round) === round);
+  const feed = ((state && state.feed) || []).filter((row) => row.won > 0);
   const mineRace = ((state && state.recent) || [])[0];
   const mineRound = Number(String((mineRace && mineRace.id) || "").split("-").pop());
-  const mine = mineRace && mineRace.won > 0 && mineRound === round ? mineRace : null;
+  const feedRound = Number((feed[0] && feed[0].round) || 0);
+  const showRound = feed.some((row) => Number(row.round) === round) ? round : (feedRound || mineRound);
+  const crowd = feed.filter((row) => Number(row.round) === showRound);
+  const mine = mineRace && mineRace.won > 0 && mineRound === showRound ? mineRace : null;
   const wins = crowd.concat(mine ? [mine] : []);
+  if (!wins.length) return;
   const name = (profile && (profile.display || profile.name)) || t("someone");
-  const sig = `${lang}|${name}|${wins.map((row) => `${row.name || ""}:${row.won}`).join(",")}`;
+  const sig = `${lang}|${name}|${showRound}|${wins.map((row) => `${row.name || ""}:${row.won}`).join(",")}`;
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   el.hidden = false;
-  if (!wins.length) {
-    el.innerHTML = "";
-    return;
-  }
   const seen = new Set();
   const rows = [];
   wins.forEach((row) => {
