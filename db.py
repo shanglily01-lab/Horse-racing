@@ -1234,7 +1234,7 @@ def recent_for(user_name, limit=10):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT code, odds, bet, won
+                SELECT round_no, code, odds, bet, won
                 FROM bet_history
                 WHERE user_name=%s
                 ORDER BY id DESC
@@ -1243,7 +1243,7 @@ def recent_for(user_name, limit=10):
                 (user_name, int(limit)),
             )
             rows = [
-                {"code": row[0], "odds": int(row[1]), "bet": int(row[2]), "won": int(row[3])}
+                {"round": int(row[0]), "code": row[1], "odds": int(row[2]), "bet": int(row[3]), "won": int(row[4])}
                 for row in cur.fetchall()
             ]
         conn.commit()

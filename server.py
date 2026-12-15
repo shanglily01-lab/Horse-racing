@@ -133,7 +133,7 @@ class Handler(SimpleHTTPRequestHandler):
         payload["feed"] = bots.feed(room.id)
         payload["table"] = room.id
         payload = slips.apply(payload, key, room.id)
-        payload["recent"] = []
+        payload["recent"] = db.recent_for(key) if key and not str(key).startswith("guest:") else []
         return payload
 
     def _account(self, path, body):

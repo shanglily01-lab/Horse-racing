@@ -338,7 +338,7 @@ function apply(next) {
   }
   const previous = state;
   rememberRace(next);
-  next.recent = readRecent();
+  next.recent = fuseRecent(readRecent(), next.recent, next.table || 1);
   state = next;
   if (next.phase === "bet" || (next.phase === "race" && Number(next.remain) > 0.35)) {
     leftFinishRound = 0;
@@ -762,26 +762,96 @@ function readRecent() {
   }
 }
 
-function rememberRace(next, finished) {
+function saveRecent(rows) {
   const key = recentKey();
-  if (!key || !next || !next.winner) return;
-  const ended = finished || next.phase === "result" || (next.phase === "race" && Number(next.remain) <= 0.35);
-  if (!ended) return;
-  const id = `${next.table || 1}-${next.round}`;
+  if (!key) return;
   let all = {};
   try {
     all = JSON.parse(localStorage.getItem("horse-recent") || "{}");
   } catch (error) {
     all = {};
   }
-  const rows = Array.isArray(all[key]) ? all[key] : [];
-  if (rows.some((row) => row.id === id)) return;
-  const bets = (next.seats && next.seats[0] && next.seats[0].bets) || {};
-  const bet = Object.keys(bets).reduce((sum, code) => sum + (Number(bets[code]) || 0), 0);
-  const won = (Number(bets[next.winner.code]) || 0) * (Number(next.winner.odds) || 0);
-  rows.unshift({ id, code: next.winner.code, odds: next.winner.odds, bet, won });
   all[key] = rows.slice(0, 10);
   localStorage.setItem("horse-recent", JSON.stringify(all));
+}
+
+function raceScore(next) {
+  const bets = (next.seats && next.seats[0] && next.seats[0].bets) || {};
+  let bet = 0;
+  Object.keys(bets).forEach((code) => {
+    bet += Number(bets[code]) || 0;
+  });
+  let won = (Number(bets[next.winner.code]) || 0) * (Number(next.winner.odds) || 0);
+  const line = (next.lines || []).find((row) => row && Number(row.id) === 1);
+  if (line) {
+    bet = Math.max(bet, Number(line.staked) || 0);
+    won = Math.max(won, Number(line.won) || 0);
+  }
+  return { bet, won };
+}
+
+function rememberRace(next, finished) {
+  const key = recentKey();
+  if (!key || !next || !next.winner) return;
+  const ended = finished || next.phase === "result" || (next.phase === "race" && Number(next.remain) <= 0.35);
+  if (!ended) return;
+  const id = `${next.table || 1}-${next.round}`;
+  const rows = readRecent();
+  const { bet, won } = raceScore(next);
+  const existing = rows.find((row) => row.id === id);
+  if (existing) {
+    let changed = false;
+    if (won > (Number(existing.won) || 0)) {
+      existing.won = won;
+      if (bet > 0) existing.bet = bet;
+      changed = true;
+    } else if (bet > (Number(existing.bet) || 0)) {
+      existing.bet = bet;
+      changed = true;
+    }
+    if (changed) saveRecent(rows);
+    return;
+  }
+  if (bet === 0 && won === 0 && next.phase !== "result") return;
+  rows.unshift({ id, code: next.winner.code, odds: next.winner.odds, bet, won });
+  saveRecent(rows);
+}
+
+function fuseRecent(local, remote, table) {
+  const rows = Array.isArray(local) ? local.map((row) => Object.assign({}, row)) : [];
+  let changed = false;
+  (Array.isArray(remote) ? remote : []).forEach((row) => {
+    if (!row || row.round == null) return;
+    const id = `${table || 1}-${row.round}`;
+    const won = Number(row.won) || 0;
+    const bet = Number(row.bet) || 0;
+    const found = rows.find((item) => item.id === id);
+    if (!found) {
+      rows.push({ id, code: row.code, odds: row.odds, bet, won });
+      changed = true;
+      return;
+    }
+    if (won > (Number(found.won) || 0)) {
+      found.won = won;
+      if (bet > 0) found.bet = bet;
+      changed = true;
+    } else if (bet > (Number(found.bet) || 0)) {
+      found.bet = bet;
+      changed = true;
+    }
+    if (row.code && found.code !== row.code) {
+      found.code = row.code;
+      changed = true;
+    }
+    if (row.odds && Number(found.odds) !== Number(row.odds)) {
+      found.odds = row.odds;
+      changed = true;
+    }
+  });
+  rows.sort((a, b) => (Number(String(b.id).split("-").pop()) || 0) - (Number(String(a.id).split("-").pop()) || 0));
+  const trimmed = rows.slice(0, 10);
+  if (changed) saveRecent(trimmed);
+  return trimmed;
 }
 
 function renderRecent() {
