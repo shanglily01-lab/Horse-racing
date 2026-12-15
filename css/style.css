@@ -28,6 +28,32 @@ p { margin: 0; }
 }
 
 .auth-bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-height: 30px; margin-bottom: 8px; }
+.bar-tools { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.tg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 2px solid #e6b400;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe56a 0%, #e6b400 100%);
+  color: #3a2a00;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-decoration: none;
+  box-shadow: 0 3px 0 #8a6400;
+}
+.tg-btn svg { width: 18px; height: 18px; flex: none; }
+.tg-btn:hover { filter: brightness(1.08); }
+.tg-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #8a6400;
+}
 .lang-btn {
   display: inline-flex;
   align-items: center;
