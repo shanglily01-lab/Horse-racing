@@ -42,9 +42,10 @@ def configured():
     return bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
 
 
-def announce(table_id, round_no, code, odds, winners):
-    """winners is a list of (account key, coins won). One photo per table and round."""
-    if not configured() or not winners:
+def announce(table_id, round_no, code, odds, winners, bots=None):
+    """winners is a list of (account key, coins won). bots is (name, coins won)."""
+    bots = list(bots or [])
+    if not configured() or not (winners or bots):
         return
     code = str(code or "")
     parts = code.split("-")
@@ -59,16 +60,9 @@ def announce(table_id, round_no, code, odds, winners):
         odds = int(odds)
     except (TypeError, ValueError):
         return
-    rows = []
-    for key, won in winners:
-        try:
-            won = int(won)
-        except (TypeError, ValueError):
-            continue
-        if won <= 0:
-            continue
-        rows.append((db.display_name(key) or str(key), won))
-    if not rows:
+    players = _named(winners, lookup=True)
+    crowd = _named(bots, lookup=False)
+    if not players and not crowd:
         return
     mark = (table_id, round_no)
     with _sent_lock:
@@ -77,7 +71,7 @@ def announce(table_id, round_no, code, odds, winners):
         _inflight.add(mark)
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat = os.environ["TELEGRAM_CHAT_ID"]
-    caption = _caption(table_id, round_no, code, odds, rows)
+    caption = _caption(table_id, round_no, code, odds, players, crowd)
     photo = shot.read_bytes()
     threading.Thread(
         target=_send,
@@ -86,17 +80,38 @@ def announce(table_id, round_no, code, odds, winners):
     ).start()
 
 
-def _caption(table_id, round_no, code, odds, rows):
+def _named(rows, lookup):
+    named = []
+    for key, won in rows:
+        try:
+            won = int(won)
+        except (TypeError, ValueError):
+            continue
+        if won <= 0:
+            continue
+        if lookup:
+            name = db.display_name(key) or str(key)
+        else:
+            name = str(key or "").strip()
+        if name:
+            named.append((name, won))
+    named.sort(key=lambda row: row[1], reverse=True)
+    return named
+
+
+def _caption(table_id, round_no, code, odds, players, bots):
     lines = [
-        f"{table_id}号桌  第 {round_no} 场",
-        f"开出 {html.escape(code)}  赔率 {odds}",
+        f"<b>第 {round_no} 场</b> · {table_id}号桌",
+        f"开出 <b>{html.escape(str(code))}</b> · 赔率 <b>{odds}</b>",
         "",
     ]
+    rows = list(players) + list(bots)
+    rows.sort(key=lambda row: row[1], reverse=True)
     for name, won in rows:
-        lines.append(f"{html.escape(name)}  赢得 {won}")
+        lines.append(f"{html.escape(name)} · 赢得 {won}")
     text = "\n".join(lines)
     if len(text) > 1000:
-        text = text[:1000] + "…"
+        text = text[:1000].rsplit("\n", 1)[0] + "\n…"
     return text
 
 

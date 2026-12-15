@@ -128,11 +128,7 @@ def _sync(payload, table_id):
                 slip["paid"] = round_no
                 payouts.append((key, slip["medals"], bets, code, odds, gained))
     won_rows = []
-    race_code = ""
-    race_odds = 0
     for key, medals_now, bets, code, odds, gained in payouts:
-        race_code = code
-        race_odds = odds
         if gained > 0 and key and not str(key).startswith("guest:"):
             won_rows.append((key, int(gained)))
         try:
@@ -141,11 +137,35 @@ def _sync(payload, table_id):
                 db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
         except Exception:
             pass
-    if won_rows:
+    bot_rows = []
+    if winner:
         try:
-            telegram.announce(table_id, round_no, race_code, race_odds, won_rows)
-        except Exception:
-            pass
+            this_round = int(round_no)
+        except (TypeError, ValueError):
+            this_round = None
+        for row in payload.get("feed") or []:
+            try:
+                won = int(row.get("won") or 0)
+                row_round = int(row.get("round") or 0)
+            except (TypeError, ValueError):
+                continue
+            if this_round is None or row_round != this_round or won <= 0:
+                continue
+            name = str(row.get("name") or "").strip()
+            if name:
+                bot_rows.append((name, won))
+        if won_rows or bot_rows:
+            try:
+                telegram.announce(
+                    table_id,
+                    round_no,
+                    winner.get("code"),
+                    int(winner.get("odds") or 0),
+                    won_rows,
+                    bot_rows,
+                )
+            except Exception:
+                pass
 
 
 def _slip(key, table_id):
