@@ -99,16 +99,38 @@ def _named(rows, lookup):
     return named
 
 
+# Same prize bands as the scrolling win banner.
+CHEERS = (
+    (5000, ("👑💎🏆", "💎👑✨", "🏆💎👑")),
+    (2000, ("✨🏆🎉", "🔥✨🏆", "🎉👑✨")),
+    (1000, ("👑💎✨", "👑🏆💰", "💎👑🎉")),
+    (700, ("💐🎁🌹", "🎀🌹🎁", "🎁🌸🎊")),
+    (400, ("🏆🥇✨", "🏅🏆✨", "🥇🏆🎉")),
+    (200, ("💰💵✨", "💵💰🎉", "💰✨🎁")),
+    (100, ("🎉🎈🎁", "🎊🎁✨", "🎈🎉🎊")),
+    (50, ("🌸🌷🌺", "🌼💐🌸", "🌺🌷🌼")),
+    (20, ("🍬🎀🎉", "🍭🎉🎀", "🎊🍬✨")),
+    (0, ("👏🙌", "👍🎵", "🙌👏")),
+)
+
+
+def _cheer(won, index):
+    for minimum, sets in CHEERS:
+        if won >= minimum:
+            return sets[index % len(sets)]
+    return CHEERS[-1][1][0]
+
+
 def _caption(table_id, round_no, code, odds, players, bots):
     lines = [
-        f"<b>第 {round_no} 场</b> · {table_id}号桌",
-        f"开出 <b>{html.escape(str(code))}</b> · 赔率 <b>{odds}</b>",
+        f"<b>Race {round_no}</b> · Table {table_id}",
+        f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>",
         "",
     ]
     rows = list(players) + list(bots)
     rows.sort(key=lambda row: row[1], reverse=True)
-    for name, won in rows:
-        lines.append(f"{html.escape(name)} · 赢得 {won}")
+    for index, (name, won) in enumerate(rows):
+        lines.append(f"{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>")
     text = "\n".join(lines)
     if len(text) > 1000:
         text = text[:1000].rsplit("\n", 1)[0] + "\n…"
