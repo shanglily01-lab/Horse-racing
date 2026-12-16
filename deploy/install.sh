@@ -191,39 +191,6 @@ else
   echo "还没有 ${APP_DIR}/data/racing.sqlite，服务先不启动。"
 fi
 
-ssl_listen_block() {
-  local found=0
-  local line
-  while IFS= read -r line; do
-    [[ -z "$line" ]] && continue
-    printf '    %s;\n' "$line"
-    found=1
-  done < <(nginx -T 2>/dev/null | awk '
-    /^# configuration file / {
-      file = $0
-      sub(/^# configuration file /, "", file)
-      sub(/:$/, "", file)
-      next
-    }
-    file ~ /horse-racing\.conf$/ { next }
-    /^[[:space:]]*listen[[:space:]]/ && /443/ && /ssl/ {
-      line = $0
-      sub(/^[[:space:]]*/, "", line)
-      sub(/;[[:space:]]*$/, "", line)
-      gsub(/default_server/, "", line)
-      gsub(/[[:space:]]+/, " ", line)
-      sub(/ $/, "", line)
-      if (!seen[line]++) print line
-    }
-  ')
-  if [[ "$found" -eq 0 ]]; then
-    printf '    listen 443 ssl;\n'
-    if [[ -f /proc/net/if_inet6 ]]; then
-      printf '    listen [::]:443 ssl;\n'
-    fi
-  fi
-}
-
 placeholder_cert() {
   local dir="/etc/nginx/ssl"
   local crt="${dir}/${DOMAIN}.crt"
@@ -260,8 +227,6 @@ write_nginx() {
   if [[ -f /proc/net/if_inet6 ]]; then
     v6=$'\n    listen [::]:80;'
   fi
-  local ssl_listen
-  ssl_listen="$(ssl_listen_block)"
   cat > /etc/nginx/conf.d/horse-racing.conf <<EOF
 server {
     listen 80;${v6}
@@ -298,7 +263,8 @@ EOF
   cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
 
 server {
-${ssl_listen}
+    listen [::]:443 ssl ipv6only=on;
+    listen 443 ssl;
     server_name ${DOMAIN};
 
     ssl_certificate ${cert};
