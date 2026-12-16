@@ -1,6 +1,6 @@
 #!/bin/bash
 # Ubuntu / Amazon Linux 安装脚本。
-# 网站由服务器上已经在跑的 Caddy 提供。本脚本只添加 jphorseracing.xyz，不改其他站点。
+# 网站由服务器上已经在跑的 Nginx 提供。本脚本只添加 jphorseracing.xyz，不改其他站点。
 # 用法: sudo bash deploy/install.sh
 # 应用只监听 127.0.0.1:8765。安全组需要放行 80 和 443。
 
@@ -10,10 +10,12 @@ DOMAIN="jphorseracing.xyz"
 APP_DIR="/opt/horse-racing"
 APP_USER="horserace"
 APP_PORT="8765"
+WEBROOT="/var/www/letsencrypt"
+CERTBOT="/opt/certbot/bin/certbot"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-  exec sudo bash "$0" "$@"
+  exec sudo --preserve-env=CERTBOT_EMAIL bash "$0" "$@"
 fi
 
 if [[ ! -f /etc/os-release ]]; then
@@ -61,8 +63,8 @@ case "${ID:-}" in
     exit 1
     ;;
 esac
-if ! command -v caddy >/dev/null 2>&1; then
-  echo "没有找到 Caddy。这台服务器的网站由 Caddy 提供，请先装好再运行本脚本。"
+if ! systemctl cat nginx.service >/dev/null 2>&1; then
+  echo "没有找到 Nginx 服务。这台服务器的网站由 Nginx 提供。"
   exit 1
 fi
 
@@ -189,81 +191,157 @@ else
   echo "还没有 ${APP_DIR}/data/racing.sqlite，服务先不启动。"
 fi
 
-configure_caddy() {
-  local caddyfile="/etc/caddy/Caddyfile"
-  local site_dir="/etc/caddy/sites"
-  local site_file="${site_dir}/jphorseracing.xyz.caddy"
-  local import_line="import /etc/caddy/sites/*.caddy"
-  local backup="${caddyfile}.horse-racing-bak"
-  mkdir -p "$site_dir"
-  if [[ -f "$caddyfile" ]] && grep -Eq "^[[:space:]]*${DOMAIN}[[:space:]]*\{" "$caddyfile"; then
-    echo "主 Caddyfile 里已经有 ${DOMAIN}，不另加站点文件。"
-    rm -f "$site_file"
-    return 0
+placeholder_cert() {
+  local dir="/etc/nginx/ssl"
+  local crt="${dir}/${DOMAIN}.crt"
+  local key="${dir}/${DOMAIN}.key"
+  mkdir -p "$dir"
+  if [[ ! -s "$crt" || ! -s "$key" ]]; then
+    openssl req -x509 -nodes -newkey rsa:2048 -days 7 \
+      -keyout "$key" -out "$crt" \
+      -subj "/CN=${DOMAIN}" \
+      -addext "subjectAltName=DNS:${DOMAIN}"
+    chmod 644 "$crt"
+    chmod 640 "$key"
   fi
-  cat > "$site_file" <<EOF
-${DOMAIN} {
-	reverse_proxy 127.0.0.1:${APP_PORT}
+}
+
+write_nginx() {
+  local mode="$1"
+  local le_cert="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
+  local le_key="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
+  local cert="$le_cert"
+  local key="$le_key"
+  if [[ ! -s "$le_cert" || ! -s "$le_key" ]]; then
+    placeholder_cert
+    cert="/etc/nginx/ssl/${DOMAIN}.crt"
+    key="/etc/nginx/ssl/${DOMAIN}.key"
+    mode="http"
+  fi
+  local v6=""
+  local v6s=""
+  if [[ -f /proc/net/if_inet6 ]]; then
+    v6=$'\n    listen [::]:80;'
+    v6s=$'\n    listen [::]:443 ssl;'
+  fi
+  cat > /etc/nginx/conf.d/horse-racing.conf <<EOF
+server {
+    listen 80;${v6}
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        default_type text/plain;
+        root ${WEBROOT};
+    }
+EOF
+  if [[ "$mode" == "https" ]]; then
+    cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
 }
 EOF
-  if [[ ! -f "$caddyfile" ]]; then
-    printf '%s\n' "$import_line" > "$caddyfile"
-  elif ! grep -Fq "$import_line" "$caddyfile"; then
-    cp -a "$caddyfile" "$backup"
-    printf '\n%s\n' "$import_line" >> "$caddyfile"
+  else
+    cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
+    client_max_body_size 12m;
+
+    location / {
+        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 120s;
+    }
+}
+EOF
   fi
-  if ! caddy validate --config "$caddyfile" --adapter caddyfile; then
-    echo "Caddy 配置校验失败，已撤回这次修改。其他站点保持原样。"
-    if [[ -f "$backup" ]]; then
-      mv "$backup" "$caddyfile"
-    fi
-    rm -f "$site_file"
-    return 1
-  fi
-  rm -f "$backup"
+  cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
+
+server {
+    listen 443 ssl;${v6s}
+    server_name ${DOMAIN};
+
+    ssl_certificate ${cert};
+    ssl_certificate_key ${key};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+
+    location /.well-known/acme-challenge/ {
+        default_type text/plain;
+        root ${WEBROOT};
+    }
+
+    client_max_body_size 12m;
+
+    location / {
+        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 120s;
+    }
+}
+EOF
 }
 
-echo "==> 交给 Caddy"
+reload_nginx() {
+  if ! nginx -t; then
+    echo "Nginx 配置校验失败，没有重新加载。其他站点保持原样。"
+    exit 1
+  fi
+  systemctl reload nginx
+}
+
+echo "==> 配置 Nginx"
 echo "只添加 ${DOMAIN}，不改动其他站点。"
-if ! systemctl cat caddy.service >/dev/null 2>&1; then
-  echo "找不到 systemd 里的 caddy 服务。请确认 Caddy 是用安装包装的。"
+mkdir -p "$WEBROOT/.well-known/acme-challenge" /etc/nginx/conf.d
+rm -f /etc/caddy/sites/jphorseracing.xyz.caddy
+write_nginx http
+reload_nginx
+printf 'ok' > "$WEBROOT/.well-known/acme-challenge/local-check"
+if [[ "$(curl -fsS -H "Host: ${DOMAIN}" http://127.0.0.1/.well-known/acme-challenge/local-check || true)" != "ok" ]]; then
+  echo "本机 80 端口没有按域名 ${DOMAIN} 返回校验文件。其他站点未改动。"
   exit 1
 fi
-added=0
-if configure_caddy; then
-  added=1
-fi
-if systemctl cat nginx.service >/dev/null 2>&1; then
-  echo "停掉之前误装的 Nginx，把 80 和 443 交回 Caddy。"
-  systemctl disable --now nginx >/dev/null 2>&1 || true
-fi
-rm -f /etc/nginx/conf.d/horse-racing.conf
-systemctl unmask caddy >/dev/null 2>&1 || true
-systemctl enable caddy
-systemctl reload-or-restart caddy
-if [[ "$added" -ne 1 ]]; then
-  echo "赛马站点没有写入 Caddy。Caddy 已重新启动，其他站点应已恢复。"
+if [[ "$(curl -kfsS --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/.well-known/acme-challenge/local-check" || true)" != "ok" ]]; then
+  echo "本机 443 端口没有按域名 ${DOMAIN} 返回校验文件。其他站点未改动。"
   exit 1
 fi
 
-echo "==> 等待证书"
-ready=0
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  if curl -fsS -o /dev/null --max-time 5 "https://${DOMAIN}/"; then
-    ready=1
-    break
+echo "==> 申请 Let's Encrypt 证书"
+if [[ ! -x "$CERTBOT" ]]; then
+  python3 -m venv /opt/certbot
+  /opt/certbot/bin/pip install --upgrade pip
+  /opt/certbot/bin/pip install certbot
+fi
+email_args=(--register-unsafely-without-email)
+if [[ -n "${CERTBOT_EMAIL:-}" ]]; then
+  email_args=(-m "$CERTBOT_EMAIL")
+fi
+if "$CERTBOT" certonly --webroot -w "$WEBROOT" \
+  --preferred-challenges http \
+  --non-interactive --agree-tos --keep-until-expiring \
+  "${email_args[@]}" \
+  -d "$DOMAIN"; then
+  write_nginx https
+  reload_nginx
+  subject="$(echo | openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
+  if [[ "$subject" == *"$DOMAIN"* ]]; then
+    echo
+    echo "部署完成: https://${DOMAIN}/"
+    echo "后台:     https://${DOMAIN}/admin"
+  else
+    echo "证书已保存，但 443 仍没有返回 ${DOMAIN} 的证书: ${subject}"
+    exit 1
   fi
-  sleep 2
-done
-if [[ "$ready" -eq 1 ]]; then
-  echo
-  echo "部署完成: https://${DOMAIN}/"
-  echo "后台:     https://${DOMAIN}/admin"
 else
   echo
-  echo "Caddy 已加载 ${DOMAIN}，但 HTTPS 还没通。最近日志:"
-  journalctl -u caddy -n 40 --no-pager || true
-  ss -tlnp | grep -E ':80|:443' || true
+  echo "证书没签下来。Nginx 和其他站点没有被停掉。"
+  echo "修好后重新运行: sudo bash ${APP_DIR}/deploy/install.sh"
 fi
 
 if [[ ! -f "$APP_DIR/.env" ]]; then
