@@ -35,12 +35,27 @@ pkg_install() {
   fi
 }
 
+apt_get_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  local attempt
+  for attempt in 1 2; do
+    if [[ "$attempt" -eq 2 ]]; then
+      echo "软件源索引和安装包对不上，正在清掉缓存后重试"
+      apt-get clean
+      rm -rf /var/lib/apt/lists/*
+    fi
+    apt-get update
+    if apt-get install -y --no-install-recommends "$@"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 echo "==> 安装系统包（${ID:-unknown} ${VERSION_ID:-}）"
 case "${ID:-}" in
   ubuntu|debian)
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y python3 python3-venv python3-pip nginx rsync curl ca-certificates tar
+    apt_get_install python3 python3-venv python3-pip nginx rsync curl ca-certificates tar
     ;;
   amzn)
     pkg_install python3 python3-pip rsync curl ca-certificates tar
