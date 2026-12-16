@@ -1,10 +1,10 @@
 #!/bin/bash
-# Amazon Linux 2 / 2023 安装脚本
+# Ubuntu / Amazon Linux 安装脚本
 # 用法（在解压后的项目目录里）:
 #   sudo bash deploy/install.sh
 #
 # 可选: CERTBOT_EMAIL=you@example.com sudo -E bash deploy/install.sh
-# 安全组需要放行 80 和 443。应用只监听 127.0.0.1:8765。
+# 安全组或防火墙需要放行 80 和 443。应用只监听 127.0.0.1:8765。
 
 set -euo pipefail
 
@@ -21,15 +21,11 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 if [[ ! -f /etc/os-release ]]; then
-  echo "找不到 /etc/os-release，这个脚本只用于 Amazon Linux。"
+  echo "找不到 /etc/os-release，这个脚本用于 Ubuntu 或 Amazon Linux。"
   exit 1
 fi
 # shellcheck disable=SC1091
 . /etc/os-release
-if [[ "${ID:-}" != "amzn" ]]; then
-  echo "当前系统是 ${ID:-unknown}，这个脚本只用于 Amazon Linux。"
-  exit 1
-fi
 
 pkg_install() {
   if command -v dnf >/dev/null 2>&1; then
@@ -39,20 +35,37 @@ pkg_install() {
   fi
 }
 
-echo "==> 安装系统包（Amazon Linux ${VERSION_ID:-}）"
-pkg_install python3 python3-pip rsync curl ca-certificates tar
-if ! pkg_install nginx; then
-  if [[ "${VERSION_ID:-}" == "2" ]] && command -v amazon-linux-extras >/dev/null 2>&1; then
-    amazon-linux-extras install -y nginx1
-  fi
-fi
+echo "==> 安装系统包（${ID:-unknown} ${VERSION_ID:-}）"
+case "${ID:-}" in
+  ubuntu|debian)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y python3 python3-venv python3-pip nginx rsync curl ca-certificates tar
+    ;;
+  amzn)
+    pkg_install python3 python3-pip rsync curl ca-certificates tar
+    if ! pkg_install nginx; then
+      if [[ "${VERSION_ID:-}" == "2" ]] && command -v amazon-linux-extras >/dev/null 2>&1; then
+        amazon-linux-extras install -y nginx1
+      fi
+    fi
+    ;;
+  *)
+    echo "当前系统是 ${ID:-unknown}，这个脚本用于 Ubuntu 或 Amazon Linux。"
+    exit 1
+    ;;
+esac
 if ! command -v nginx >/dev/null 2>&1; then
   echo "nginx 没有安装成功。"
   exit 1
 fi
 
 if ! id "$APP_USER" >/dev/null 2>&1; then
-  useradd --system --no-create-home --home-dir "$APP_DIR" --shell /sbin/nologin "$APP_USER"
+  nologin=/usr/sbin/nologin
+  if [[ ! -x "$nologin" ]]; then
+    nologin=/sbin/nologin
+  fi
+  useradd --system --no-create-home --home-dir "$APP_DIR" --shell "$nologin" "$APP_USER"
 fi
 
 echo "==> 安装程序到 ${APP_DIR}"
@@ -119,6 +132,10 @@ if systemctl is-active --quiet firewalld; then
   firewall-cmd --permanent --add-service=http
   firewall-cmd --permanent --add-service=https
   firewall-cmd --reload
+fi
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  ufw allow 80/tcp
+  ufw allow 443/tcp
 fi
 
 echo "==> 注册 systemd 服务"
@@ -233,6 +250,7 @@ EOF
 
 echo "==> 配置 Nginx"
 mkdir -p "$WEBROOT" /etc/nginx/conf.d
+rm -f /etc/nginx/sites-enabled/default
 if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
   write_nginx https
 else
