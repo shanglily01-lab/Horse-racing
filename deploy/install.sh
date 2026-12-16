@@ -198,20 +198,42 @@ else
   echo "还没有 ${APP_DIR}/data/racing.sqlite，服务先不启动。"
 fi
 
+isolate_nginx() {
+  mkdir -p /etc/nginx/sites-disabled /etc/nginx/conf.d-disabled
+  shopt -s nullglob
+  local f
+  for f in /etc/nginx/sites-enabled/*; do
+    mv "$f" /etc/nginx/sites-disabled/
+  done
+  for f in /etc/nginx/conf.d/*; do
+    [[ "$(basename "$f")" == "horse-racing.conf" ]] && continue
+    mv "$f" /etc/nginx/conf.d-disabled/
+  done
+}
+
 write_nginx() {
   local mode="$1"
   local cert="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
   local key="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
+  local v6=""
+  if [[ -f /proc/net/if_inet6 ]]; then
+    v6=$'\n    listen [::]:80 default_server;'
+  fi
   cat > /etc/nginx/conf.d/horse-racing.conf <<EOF
 server {
-    listen 80;
+    listen 80 default_server;${v6}
     server_name ${DOMAIN};
 
     location /.well-known/acme-challenge/ {
+        default_type text/plain;
         root ${WEBROOT};
     }
 EOF
   if [[ "$mode" == "https" ]]; then
+    local v6s=""
+    if [[ -f /proc/net/if_inet6 ]]; then
+      v6s=$'\n    listen [::]:443 ssl default_server;'
+    fi
     cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
     location / {
         return 301 https://\$host\$request_uri;
@@ -219,13 +241,12 @@ EOF
 }
 
 server {
-    listen 443 ssl;
+    listen 443 ssl default_server;${v6s}
     server_name ${DOMAIN};
 
     ssl_certificate ${cert};
     ssl_certificate_key ${key};
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_cache shared:horse:10m;
     ssl_session_timeout 1d;
 
     client_max_body_size 12m;
@@ -263,6 +284,10 @@ EOF
   fi
 }
 
+https_ready() {
+  echo | openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" -verify_return_error -brief >/dev/null 2>&1
+}
+
 release_caddy() {
   systemctl disable --now caddy >/dev/null 2>&1 || true
   systemctl disable --now snap.caddy.caddy >/dev/null 2>&1 || true
@@ -282,23 +307,25 @@ release_caddy() {
 
 echo "==> 配置 Nginx"
 release_caddy
-mkdir -p "$WEBROOT" /etc/nginx/conf.d
-rm -f /etc/nginx/sites-enabled/default
-if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
-  write_nginx https
-else
-  write_nginx http
-fi
+mkdir -p "$WEBROOT/.well-known/acme-challenge" /etc/nginx/conf.d
+isolate_nginx
+write_nginx http
 nginx -t
 systemctl enable nginx
 systemctl restart nginx
+if ss -tln | grep -q ':443 '; then
+  echo "443 仍在监听。申请证书时必须关掉它，否则 Let's Encrypt 会走失败的 HTTPS。"
+  ss -tlnp | grep ':443' || true
+  exit 1
+fi
+printf 'ok' > "$WEBROOT/.well-known/acme-challenge/local-check"
+if [[ "$(curl -fsS -H "Host: ${DOMAIN}" http://127.0.0.1/.well-known/acme-challenge/local-check || true)" != "ok" ]]; then
+  echo "本机 80 端口没有按域名返回校验文件。"
+  exit 1
+fi
 
 echo "==> 申请 Let's Encrypt 证书"
 release_caddy
-if ss -tlnp 2>/dev/null | grep -E ':443\s' | grep -q caddy; then
-  echo "443 仍由 Caddy 占用，证书申请会失败。当前监听:"
-  ss -tlnp | grep -E ':80|:443' || true
-fi
 if [[ ! -x "$CERTBOT" ]]; then
   make_venv /opt/certbot
   /opt/certbot/bin/pip install --upgrade pip
@@ -318,6 +345,11 @@ if "$CERTBOT" certonly --webroot -w "$WEBROOT" \
   write_nginx https
   nginx -t
   systemctl reload nginx
+  if ! https_ready; then
+    echo "证书文件已有，但本机 HTTPS 握手失败:"
+    echo | openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" -brief || true
+    exit 1
+  fi
   cat > /etc/cron.d/horse-racing-cert <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
@@ -329,8 +361,8 @@ EOF
   echo "后台:     https://${DOMAIN}/admin"
 else
   echo
-  echo "证书没签下来。Let's Encrypt 访问 https://${DOMAIN}/ 时 TLS 握手失败。"
-  echo "当前 80/443 监听:"
+  echo "证书没签下来。80 端口的校验文件没有被 Let's Encrypt 取到。"
+  echo "当前监听:"
   ss -tlnp | grep -E ':80|:443' || true
   echo "修好后重新运行: sudo bash ${APP_DIR}/deploy/install.sh"
 fi
