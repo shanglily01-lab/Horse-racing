@@ -263,11 +263,25 @@ EOF
   fi
 }
 
+release_caddy() {
+  systemctl disable --now caddy >/dev/null 2>&1 || true
+  systemctl disable --now snap.caddy.caddy >/dev/null 2>&1 || true
+  if command -v snap >/dev/null 2>&1; then
+    snap stop caddy >/dev/null 2>&1 || true
+  fi
+  if pgrep -x caddy >/dev/null 2>&1 || ss -tlnp 2>/dev/null | grep -E ':443\s' | grep -q caddy; then
+    echo "结束仍在运行的 Caddy。它占用 443，没有证书时握手会失败。"
+    pkill -x caddy >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  if pgrep -x caddy >/dev/null 2>&1; then
+    pkill -9 -x caddy >/dev/null 2>&1 || true
+    sleep 1
+  fi
+}
+
 echo "==> 配置 Nginx"
-if systemctl is-active --quiet caddy; then
-  echo "停掉占用 80/443 的 Caddy，改由 Nginx 提供网站"
-  systemctl disable --now caddy
-fi
+release_caddy
 mkdir -p "$WEBROOT" /etc/nginx/conf.d
 rm -f /etc/nginx/sites-enabled/default
 if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
@@ -280,6 +294,11 @@ systemctl enable nginx
 systemctl restart nginx
 
 echo "==> 申请 Let's Encrypt 证书"
+release_caddy
+if ss -tlnp 2>/dev/null | grep -E ':443\s' | grep -q caddy; then
+  echo "443 仍由 Caddy 占用，证书申请会失败。当前监听:"
+  ss -tlnp | grep -E ':80|:443' || true
+fi
 if [[ ! -x "$CERTBOT" ]]; then
   make_venv /opt/certbot
   /opt/certbot/bin/pip install --upgrade pip
@@ -292,6 +311,7 @@ if [[ -n "${CERTBOT_EMAIL:-}" ]]; then
 fi
 
 if "$CERTBOT" certonly --webroot -w "$WEBROOT" \
+  --preferred-challenges http \
   --non-interactive --agree-tos --keep-until-expiring \
   "${email_args[@]}" \
   -d "$DOMAIN"; then
@@ -309,10 +329,9 @@ EOF
   echo "后台:     https://${DOMAIN}/admin"
 else
   echo
-  echo "证书没签下来，网站暂时只能用 HTTP: http://${DOMAIN}/"
-  echo "请确认:"
-  echo "  1. 域名 ${DOMAIN} 的 A 记录指向这台机器的公网 IP"
-  echo "  2. 安全组入站放行了 TCP 80 和 TCP 443"
+  echo "证书没签下来。Let's Encrypt 访问 https://${DOMAIN}/ 时 TLS 握手失败。"
+  echo "当前 80/443 监听:"
+  ss -tlnp | grep -E ':80|:443' || true
   echo "修好后重新运行: sudo bash ${APP_DIR}/deploy/install.sh"
 fi
 
