@@ -175,7 +175,7 @@ if [[ -f "$APP_DIR/data/racing.sqlite" ]]; then
   systemctl restart horse-racing
   ready=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${APP_PORT}/"; then
+    if curl -fsS -o /dev/null "http://127.0.0.1:${APP_PORT}/" 2>/dev/null; then
       ready=1
       break
     fi
@@ -191,13 +191,46 @@ else
   echo "还没有 ${APP_DIR}/data/racing.sqlite，服务先不启动。"
 fi
 
+ssl_listen_block() {
+  local found=0
+  local line
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    printf '    %s;\n' "$line"
+    found=1
+  done < <(nginx -T 2>/dev/null | awk '
+    /^# configuration file / {
+      file = $0
+      sub(/^# configuration file /, "", file)
+      sub(/:$/, "", file)
+      next
+    }
+    file ~ /horse-racing\.conf$/ { next }
+    /^[[:space:]]*listen[[:space:]]/ && /443/ && /ssl/ {
+      line = $0
+      sub(/^[[:space:]]*/, "", line)
+      sub(/;[[:space:]]*$/, "", line)
+      gsub(/default_server/, "", line)
+      gsub(/[[:space:]]+/, " ", line)
+      sub(/ $/, "", line)
+      if (!seen[line]++) print line
+    }
+  ')
+  if [[ "$found" -eq 0 ]]; then
+    printf '    listen 443 ssl;\n'
+    if [[ -f /proc/net/if_inet6 ]]; then
+      printf '    listen [::]:443 ssl;\n'
+    fi
+  fi
+}
+
 placeholder_cert() {
   local dir="/etc/nginx/ssl"
   local crt="${dir}/${DOMAIN}.crt"
   local key="${dir}/${DOMAIN}.key"
   mkdir -p "$dir"
   if [[ ! -s "$crt" || ! -s "$key" ]]; then
-    openssl req -x509 -nodes -newkey rsa:2048 -days 7 \
+    openssl req -x509 -nodes -newkey rsa:2048 -days 7 -quiet \
       -keyout "$key" -out "$crt" \
       -subj "/CN=${DOMAIN}" \
       -addext "subjectAltName=DNS:${DOMAIN}"
@@ -208,6 +241,11 @@ placeholder_cert() {
 
 write_nginx() {
   local mode="$1"
+  previous=""
+  if [[ -f /etc/nginx/conf.d/horse-racing.conf ]]; then
+    previous="$(mktemp)"
+    cp -a /etc/nginx/conf.d/horse-racing.conf "$previous"
+  fi
   local le_cert="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
   local le_key="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
   local cert="$le_cert"
@@ -219,11 +257,11 @@ write_nginx() {
     mode="http"
   fi
   local v6=""
-  local v6s=""
   if [[ -f /proc/net/if_inet6 ]]; then
     v6=$'\n    listen [::]:80;'
-    v6s=$'\n    listen [::]:443 ssl;'
   fi
+  local ssl_listen
+  ssl_listen="$(ssl_listen_block)"
   cat > /etc/nginx/conf.d/horse-racing.conf <<EOF
 server {
     listen 80;${v6}
@@ -260,7 +298,7 @@ EOF
   cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
 
 server {
-    listen 443 ssl;${v6s}
+${ssl_listen}
     server_name ${DOMAIN};
 
     ssl_certificate ${cert};
@@ -290,7 +328,13 @@ EOF
 
 reload_nginx() {
   if ! nginx -t; then
-    echo "Nginx 配置校验失败，没有重新加载。其他站点保持原样。"
+    if [[ -n "${previous:-}" && -f "$previous" ]]; then
+      cp -a "$previous" /etc/nginx/conf.d/horse-racing.conf
+      echo "Nginx 配置校验失败，已撤回赛马站点的这次修改。其他站点保持原样。"
+    else
+      rm -f /etc/nginx/conf.d/horse-racing.conf
+      echo "Nginx 配置校验失败，已去掉赛马站点配置。其他站点保持原样。"
+    fi
     exit 1
   fi
   systemctl reload nginx
@@ -309,6 +353,8 @@ if [[ "$(curl -fsS -H "Host: ${DOMAIN}" http://127.0.0.1/.well-known/acme-challe
 fi
 if [[ "$(curl -kfsS --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/.well-known/acme-challenge/local-check" || true)" != "ok" ]]; then
   echo "本机 443 端口没有按域名 ${DOMAIN} 返回校验文件。其他站点未改动。"
+  echo "当前证书:"
+  echo | openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName 2>/dev/null || true
   exit 1
 fi
 
