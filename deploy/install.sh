@@ -263,8 +263,8 @@ EOF
   cat >> /etc/nginx/conf.d/horse-racing.conf <<EOF
 
 server {
-    listen [::]:443 ssl ipv6only=on;
     listen 443 ssl;
+    listen [::]:443 ssl;
     server_name ${DOMAIN};
 
     ssl_certificate ${cert};
