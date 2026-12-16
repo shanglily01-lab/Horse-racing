@@ -4,5 +4,8 @@ __pycache__/
 .env
 .env.*
 
+dist/
+venv/
+
 data/*
 !data/racing.sqlite
