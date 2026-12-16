@@ -154,18 +154,17 @@ def _sync(payload, table_id):
             name = str(row.get("name") or "").strip()
             if name:
                 bot_rows.append((name, won))
-        if won_rows or bot_rows:
-            try:
-                telegram.announce(
-                    table_id,
-                    round_no,
-                    winner.get("code"),
-                    int(winner.get("odds") or 0),
-                    won_rows,
-                    bot_rows,
-                )
-            except Exception:
-                pass
+        try:
+            telegram.announce(
+                table_id,
+                round_no,
+                winner.get("code"),
+                int(winner.get("odds") or 0),
+                won_rows,
+                bot_rows,
+            )
+        except Exception as error:
+            print("telegram announce failed:", error, flush=True)
 
 
 def _slip(key, table_id):
