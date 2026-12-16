@@ -264,6 +264,10 @@ EOF
 }
 
 echo "==> 配置 Nginx"
+if systemctl is-active --quiet caddy; then
+  echo "停掉占用 80/443 的 Caddy，改由 Nginx 提供网站"
+  systemctl disable --now caddy
+fi
 mkdir -p "$WEBROOT" /etc/nginx/conf.d
 rm -f /etc/nginx/sites-enabled/default
 if [[ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
