@@ -19,6 +19,7 @@ ENV_FILE = ROOT / ".env"
 PHOTO = ROOT / "assets" / "races"
 KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 SITE = "https://jphorseracing.xyz/"
+APP = "https://t.me/jphorsebot/jphorseracing"
 CAPTION_LIMIT = 1024
 
 _sent = set()
@@ -148,12 +149,18 @@ def _cheer(won, index):
 
 
 def _footer():
-    return f'\n\n▶ <a href="{SITE}">jphorseracing.xyz</a>'
+    return (
+        f'\n\n▶ <a href="{SITE}">jphorseracing.xyz</a>'
+        f'\n▶ <a href="{APP}">t.me/jphorsebot/jphorseracing</a>'
+    )
 
 
 def _play_button():
     return json.dumps({
-        "inline_keyboard": [[{"text": "▶ Play now", "url": SITE}]],
+        "inline_keyboard": [
+            [{"text": "▶ Play now", "url": SITE}],
+            [{"text": "▶ Open in Telegram", "url": APP}],
+        ],
     })
 
 
