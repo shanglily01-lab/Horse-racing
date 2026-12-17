@@ -99,6 +99,11 @@ if [[ ! -f "$APP_DIR/data/racing.sqlite" ]]; then
     exit 1
   fi
   cp -a "$SRC/data/racing.sqlite" "$APP_DIR/data/racing.sqlite"
+  echo "数据库已装到 ${APP_DIR}/data/racing.sqlite"
+fi
+if [[ ! -f "$APP_DIR/.env" && -f "$SRC/.env" ]]; then
+  cp -a "$SRC/.env" "$APP_DIR/.env"
+  echo "已把 ${SRC}/.env 复制到 ${APP_DIR}/.env"
 fi
 if [[ -f "$APP_DIR/.env" ]]; then
   chmod 600 "$APP_DIR/.env"
@@ -132,6 +137,10 @@ if ! "$APP_DIR/venv/bin/pip" install "numpy" "opencv-python-headless"; then
 fi
 
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+chmod u+rwx "$APP_DIR/data"
+if [[ -f "$APP_DIR/data/racing.sqlite" ]]; then
+  chmod u+rw "$APP_DIR/data/racing.sqlite" "$APP_DIR/data"/racing.sqlite-* 2>/dev/null || chmod u+rw "$APP_DIR/data/racing.sqlite"
+fi
 
 if command -v getenforce >/dev/null 2>&1 && [[ "$(getenforce)" == "Enforcing" ]]; then
   setsebool -P httpd_can_network_connect 1 || true
@@ -358,14 +367,12 @@ fi
 
 if [[ ! -f "$APP_DIR/.env" ]]; then
   echo
-  echo "数据库已装到 ${APP_DIR}/data/racing.sqlite"
-  echo "请自己创建 ${APP_DIR}/.env ，写法见 ${APP_DIR}/deploy/env.example"
+  echo "还没有 ${APP_DIR}/.env ，写法见 ${APP_DIR}/deploy/env.example"
   echo "写好后执行:"
   echo "  sudo chown ${APP_USER}:${APP_USER} ${APP_DIR}/.env"
   echo "  sudo chmod 600 ${APP_DIR}/.env"
   echo "  sudo systemctl restart horse-racing"
 else
   echo "配置文件: ${APP_DIR}/.env"
-  echo "改完配置后执行: sudo systemctl restart horse-racing"
 fi
 echo "查看日志:       sudo journalctl -u horse-racing -f"

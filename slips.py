@@ -4,7 +4,7 @@ import threading
 
 import db
 import telegram
-from engine import CELL_CAP, CODES, START_MEDALS
+from engine import CELL_CAP, CODES
 
 _lock = threading.Lock()
 _rows = {}
@@ -39,6 +39,8 @@ def bet(key, code, amount, table, table_id):
         return "Betting is closed"
     if code not in CODES or type(amount) is not int or not 1 <= amount <= CELL_CAP:
         return "That bet is not allowed"
+    if not key or key.startswith("guest:"):
+        return "Log in to get coins"
     with _lock:
         slip = _slip(key, table_id)
         if slip["medals"] <= 0 or slip["medals"] < amount:
@@ -73,6 +75,8 @@ def refund(key, table, table_id):
 
 def refill(key, table, table_id):
     key = str(key or "").strip().lower()
+    if not key or key.startswith("guest:"):
+        return "Log in to get coins"
     payload = table.state()
     _sync(payload, table_id)
     with _lock:
@@ -170,7 +174,7 @@ def _sync(payload, table_id):
 def _slip(key, table_id):
     slip = _rows.get(key)
     if slip is None:
-        medals_now = START_MEDALS if (not key or key.startswith("guest:")) else db.coins_of(key)
+        medals_now = 0 if (not key or key.startswith("guest:")) else db.coins_of(key)
         slip = {"medals": medals_now, "bets": {}, "round": None, "paid": None, "table": table_id}
         _rows[key] = slip
         return slip

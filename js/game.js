@@ -129,6 +129,7 @@ const MESSAGES = {
   "That bet is not allowed": "这个下注不行",
   "1000 coins max on one cell": "一格最多 1000",
   "Can't claim now": "现在不能领取",
+  "Log in to get coins": "注册登录后才有金币",
   "That invite code is wrong": "邀请码不对",
   "Already checked in today": "今天已经签过了",
   "Try again": "请再试一次",
@@ -943,7 +944,8 @@ function render() {
 
   document.querySelector("#refund").hidden = phase !== "bet";
   document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
-  document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0);
+  const signedIn = Boolean(sessionStorage.getItem("horse-token"));
+  document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0 && signedIn);
 }
 
 let stateBusy = false;
@@ -1132,6 +1134,10 @@ boardEl.addEventListener("click", (event) => {
   }
   const cell = event.target.closest("td[data-key]");
   if (!cell || !state || state.phase !== "bet") return;
+  if (!sessionStorage.getItem("horse-token")) {
+    openAuth("login");
+    return;
+  }
   const code = cell.dataset.key;
   const have = seat().bets[code] || 0;
   const purse = seat().medals || 0;

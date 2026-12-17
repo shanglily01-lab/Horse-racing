@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT / ".env"
 PHOTO = ROOT / "assets" / "races"
 KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+SITE = "https://jphorseracing.xyz/"
+CAPTION_LIMIT = 1024
 
 _sent = set()
 _inflight = set()
@@ -99,7 +101,7 @@ def announce(table_id, round_no, code, odds, winners, bots=None):
     photo = shot.read_bytes()
     threading.Thread(
         target=_send,
-        args=(token, chat, photo, shot.name, caption, mark),
+        args=(token, chat, photo, shot.name, caption, _play_button(), mark),
         daemon=True,
     ).start()
 
@@ -145,20 +147,33 @@ def _cheer(won, index):
     return CHEERS[-1][1][0]
 
 
+def _footer():
+    return f'\n\n▶ <a href="{SITE}">jphorseracing.xyz</a>'
+
+
+def _play_button():
+    return json.dumps({
+        "inline_keyboard": [[{"text": "▶ Play now", "url": SITE}]],
+    })
+
+
 def _caption(table_id, round_no, code, odds, players, bots):
     lines = [
         f"<b>Race {round_no}</b> · Table {table_id}",
         f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>",
-        "",
     ]
     rows = list(players) + list(bots)
     rows.sort(key=lambda row: row[1], reverse=True)
+    if rows:
+        lines.append("")
     for index, (name, won) in enumerate(rows):
         lines.append(f"{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>")
-    text = "\n".join(lines)
-    if len(text) > 1000:
-        text = text[:1000].rsplit("\n", 1)[0] + "\n…"
-    return text
+    footer = _footer()
+    text = "\n".join(lines).rstrip()
+    room = CAPTION_LIMIT - len(footer)
+    if len(text) > room:
+        text = text[:room].rsplit("\n", 1)[0].rstrip() + "\n…"
+    return text + footer
 
 
 class _IPv4Connection(http.client.HTTPSConnection):
@@ -212,7 +227,7 @@ def _desc(payload):
     return str(payload)
 
 
-def _send(token, chat, photo, filename, caption, mark):
+def _send(token, chat, photo, filename, caption, markup, mark):
     boundary = "----horse-racing-telegram"
     body = b"".join((
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode(),
@@ -220,6 +235,9 @@ def _send(token, chat, photo, filename, caption, mark):
         caption.encode("utf-8"),
         b"\r\n",
         f'--{boundary}\r\nContent-Disposition: form-data; name="parse_mode"\r\n\r\nHTML\r\n'.encode(),
+        f'--{boundary}\r\nContent-Disposition: form-data; name="reply_markup"\r\n\r\n'.encode(),
+        markup.encode("utf-8"),
+        b"\r\n",
         (
             f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
             f"Content-Type: image/png\r\n\r\n"
