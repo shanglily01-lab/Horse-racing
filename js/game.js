@@ -1562,6 +1562,7 @@ function openProfile(kind) {
   profileError.textContent = "";
   document.querySelector("#profile-save").textContent = kind === "email" ? t("sendCode") : (cash ? t(kind) : t("save"));
   profileMask.hidden = false;
+  paintSlot("sheet", false);
   if (kind === "deposit") document.querySelector("#deposit-amounts button").focus();
   else if (kind === "withdraw") document.querySelector("#withdraw-amount").focus();
   else if (kind === "password") document.querySelector("#password-old").focus();
@@ -1570,6 +1571,7 @@ function openProfile(kind) {
 
 function closeProfile() {
   profileMask.hidden = true;
+  releaseHiddenAds();
 }
 
 const bonusMask = document.querySelector("#bonus-mask");
@@ -1592,10 +1594,12 @@ function openBonus(kind) {
   go.textContent = kind === "invite" ? t("copy") : t("checkinBtn");
   document.querySelector("#bonus-error").textContent = "";
   bonusMask.hidden = false;
+  paintSlot("sheet", false);
 }
 
 function closeBonus() {
   bonusMask.hidden = true;
+  releaseHiddenAds();
 }
 
 async function saveProfile() {
@@ -1782,10 +1786,12 @@ function openRules() {
   closeMenu();
   paintRules();
   rulesMask.hidden = false;
+  paintSlot("sheet", false);
 }
 
 function closeRules() {
   rulesMask.hidden = true;
+  releaseHiddenAds();
 }
 
 document.querySelector("#rules-close").addEventListener("click", closeRules);
@@ -1921,6 +1927,98 @@ function applySound() {
   }
   if (state && state.phase === "race" && state.remain > 0.35 && !atFinish()) gallop.play().catch(() => {});
 }
+
+const AD_MS = 5000;
+const adRows = { main: [], foot: [], sheet: [] };
+const adIndex = { main: 0, foot: 0, sheet: 0 };
+
+function slotLive(el) {
+  const mask = el.closest(".mask");
+  return !mask || !mask.hidden;
+}
+
+function mountAd(row, slide) {
+  const node = document.createElement(row.href ? "a" : "div");
+  node.className = "ad-slide" + (slide ? " in" : "");
+  if (row.href) {
+    node.href = row.href;
+    node.target = "_blank";
+    node.rel = "noopener noreferrer";
+  }
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = row.src;
+  node.appendChild(img);
+  return node;
+}
+
+function paintSlot(slot, slide) {
+  const rows = adRows[slot] || [];
+  document.querySelectorAll(`.ad[data-slot="${slot}"]`).forEach((el) => {
+    if (!rows.length || !slotLive(el)) {
+      el.hidden = !rows.length || !slotLive(el);
+      el.replaceChildren();
+      return;
+    }
+    el.hidden = false;
+    const row = rows[adIndex[slot] % rows.length];
+    const current = el.querySelector(".ad-slide:not(.out)");
+    if (current && sameAd(current, row)) return;
+    if (slide && current) {
+      current.classList.add("out");
+      el.appendChild(mountAd(row, true));
+      window.setTimeout(() => current.remove(), 420);
+      return;
+    }
+    el.replaceChildren(mountAd(row, false));
+  });
+}
+
+function sameAd(current, row) {
+  const img = current.querySelector("img");
+  const src = img ? (img.getAttribute("src") || "") : "";
+  if (src !== row.src && !src.endsWith(row.src)) return false;
+  if ((current.tagName === "A") !== Boolean(row.href)) return false;
+  return !row.href || current.getAttribute("href") === row.href;
+}
+
+function releaseHiddenAds() {
+  document.querySelectorAll('.ad[data-slot="sheet"]').forEach((el) => {
+    if (!slotLive(el)) {
+      el.replaceChildren();
+      el.hidden = true;
+    }
+  });
+}
+
+async function loadAds() {
+  try {
+    const response = await fetch("/api/ads");
+    const payload = await response.json();
+    if (!payload.ok) return;
+    const slots = payload.slots || {};
+    ["main", "foot", "sheet"].forEach((slot) => {
+      adRows[slot] = Array.isArray(slots[slot]) ? slots[slot] : [];
+      adIndex[slot] = 0;
+      paintSlot(slot, false);
+    });
+  } catch (err) {
+    /* the board still works when the ad list cannot be loaded */
+  }
+}
+
+window.setInterval(() => {
+  ["main", "foot", "sheet"].forEach((slot) => {
+    const rows = adRows[slot] || [];
+    if (rows.length < 2) return;
+    const live = Array.from(document.querySelectorAll(`.ad[data-slot="${slot}"]`)).some(slotLive);
+    if (!live) return;
+    adIndex[slot] = (adIndex[slot] + 1) % rows.length;
+    paintSlot(slot, true);
+  });
+}, AD_MS);
+
+loadAds();
 
 const savedToken = localStorage.getItem("horse-token") || sessionStorage.getItem("horse-token") || "";
 if (savedToken) keepToken(savedToken);

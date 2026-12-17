@@ -59,6 +59,8 @@
 
     <div class="win-banner" id="win-banner"></div>
 
+    <aside class="ad ad-main" data-slot="main" hidden aria-label="Advertisement"></aside>
+
     <div class="play">
       <section class="slip">
         <div class="board" id="board"></div>
@@ -73,6 +75,7 @@
         <p class="note" id="note"></p>
         <section class="recent" id="recent" hidden></section>
       </section>
+      <aside class="ad ad-foot" data-slot="foot" hidden aria-label="Advertisement"></aside>
     </div>
   </div>
   <div class="mask" id="auth-mask" hidden>
@@ -139,6 +142,7 @@
       <label id="profile-code-row" hidden><span data-i18n="mailCode">CODE</span><input id="profile-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
       <p class="auth-hint" id="profile-mail-hint" hidden></p>
       <p class="auth-error" id="profile-error"></p>
+      <aside class="ad ad-sheet" data-slot="sheet" hidden aria-label="Advertisement"></aside>
       <div class="sheet-actions" id="profile-save-row">
         <button type="button" id="profile-cancel" class="auth-ghost" data-i18n="cancel">CANCEL</button>
         <button type="submit" id="profile-save" class="auth-solid" data-i18n="save">SAVE</button>
@@ -151,6 +155,7 @@
       <p id="bonus-text"></p>
       <p class="bonus-code" id="bonus-code" hidden></p>
       <p class="auth-error" id="bonus-error"></p>
+      <aside class="ad ad-sheet" data-slot="sheet" hidden aria-label="Advertisement"></aside>
       <div class="sheet-actions">
         <button type="button" id="bonus-cancel" class="auth-ghost" data-i18n="cancel">CANCEL</button>
         <button type="submit" id="bonus-go" class="auth-solid">COPY</button>
@@ -169,6 +174,7 @@
     <div class="sheet rules" id="rules-sheet" role="dialog" aria-labelledby="rules-title">
       <h2 id="rules-title">RULES</h2>
       <div id="rules-body"></div>
+      <aside class="ad ad-sheet" data-slot="sheet" hidden aria-label="Advertisement"></aside>
       <div class="sheet-actions">
         <button type="button" id="rules-close" class="auth-solid" data-i18n="close">CLOSE</button>
       </div>

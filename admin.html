@@ -80,6 +80,8 @@
     .stat b { display: block; margin-top: 4px; font-size: 22px; }
     .stat span { color: var(--muted); font-size: 13px; }
     .panel { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    .panel + .panel { margin-top: 14px; }
+    .ad-thumb { width: 168px; height: 36px; object-fit: cover; object-position: center; background: #0d1822; border-radius: 4px; display: block; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
     .row label { margin: 0; flex: 1; min-width: 140px; }
     .row button { flex: none; }
@@ -138,6 +140,7 @@
         <button type="button" data-view="checkins">每日签到</button>
         <button type="button" data-view="invites">邀请用户</button>
         <button type="button" data-view="visits">访问统计</button>
+        <button type="button" data-view="ads">广告</button>
         <button type="button" data-view="data">数据管理</button>
       </nav>
     </aside>
@@ -167,7 +170,7 @@
   </div>
   <script>
     const KEY = "horse-admin";
-    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", data: "数据管理" };
+    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", data: "数据管理" };
     const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
     let token = sessionStorage.getItem(KEY) || "";
     let view = "users";
@@ -245,6 +248,7 @@
       else if (next === "payouts") await paintPayouts(root);
       else if (next === "checkins") await paintCheckins(root);
       else if (next === "invites") await paintInvites(root);
+      else if (next === "ads") await paintAds(root);
       else if (next === "data") await paintData(root);
       else await paintVisits(root);
     }
@@ -656,6 +660,121 @@
       sessionStorage.setItem(KEY, token);
       showApp();
     });
+    async function paintAds(root) {
+      const payload = await api("/api/admin/ads");
+      const rows = payload.ok ? (payload.rows || []) : [];
+      const slots = { main: "主广告 1120×108", foot: "底部 1120×88", sheet: "弹层 720×80" };
+      root.innerHTML = `
+        <form class="panel" id="ad-new">
+          <div class="row">
+            <label>位置<select name="slot">
+              <option value="main">主广告 1120×108</option>
+              <option value="foot">底部广告 1120×88</option>
+              <option value="sheet">弹层广告 720×80</option>
+            </select></label>
+            <label>图片<input name="file" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif" required></label>
+            <label>链接<input name="href" placeholder="https:// 可留空"></label>
+            <label>排序<input name="sort" inputmode="numeric" value="0"></label>
+          </div>
+          <p class="note">JPG、PNG 不超过 150KB。主广告和底部的 GIF 不超过 800KB，弹层 GIF 不超过 500KB。同一位置按排序轮播，每 5 秒换一张。没有广告时，页面上的广告位会隐藏。</p>
+          <p class="error" id="ad-error">${esc(payload.message || "")}</p>
+          <button class="gold" type="submit">上传</button>
+        </form>
+        <div class="panel scroll"><table>
+          <thead><tr><th>图片</th><th>位置</th><th>链接</th><th>排序</th><th>状态</th><th></th></tr></thead>
+          <tbody>${rows.map((row) => `<tr data-id="${esc(row.id)}">
+            <td><img class="ad-thumb" alt="" src="${esc(row.src)}"></td>
+            <td>${esc(slots[row.slot] || row.slot)}<br><span class="note">${esc(String(row.ext || "").toUpperCase())} · ${row.bytes ? Math.ceil(row.bytes / 1024) + "KB" : "文件丢失"}</span></td>
+            <td><input data-field="href" value="${esc(row.href || "")}"></td>
+            <td><input data-field="sort" value="${esc(row.sort)}" inputmode="numeric"></td>
+            <td>${row.enabled ? '<span class="tag ok">开启</span>' : '<span class="tag no">关闭</span>'}</td>
+            <td class="tools">
+              <button type="button" class="ghost" data-act="save">保存</button>
+              <button type="button" class="ghost" data-act="toggle">${row.enabled ? "关闭" : "开启"}</button>
+              <button type="button" class="bad" data-act="delete">删除</button>
+            </td>
+          </tr>`).join("") || `<tr><td colspan="6">还没有广告</td></tr>`}
+          </tbody>
+        </table></div>`;
+      root.querySelector("#ad-new").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const error = root.querySelector("#ad-error");
+        error.textContent = "";
+        const file = form.querySelector('[name="file"]').files[0];
+        const image = await readAdFile(file, form.querySelector('[name="slot"]').value, error);
+        if (!image) return;
+        const result = await api("/api/admin/ad", {
+          slot: form.querySelector('[name="slot"]').value,
+          href: form.querySelector('[name="href"]').value,
+          sort: form.querySelector('[name="sort"]').value,
+          enabled: true,
+          image,
+        });
+        if (!result.ok) {
+          error.textContent = result.message || "上传失败";
+          return;
+        }
+        paintAds(root);
+      });
+      root.querySelectorAll("tbody button").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const tr = button.closest("tr");
+          const row = rows.find((item) => item.id === tr.dataset.id);
+          if (!row) return;
+          if (button.dataset.act === "delete") {
+            if (!window.confirm("删除这张广告？")) return;
+            const result = await api("/api/admin/ad/delete", { id: row.id });
+            if (!result.ok) {
+              window.alert(result.message || "删除失败");
+              return;
+            }
+            paintAds(root);
+            return;
+          }
+          const result = await api("/api/admin/ad", {
+            id: row.id,
+            slot: row.slot,
+            href: tr.querySelector('[data-field="href"]').value,
+            sort: tr.querySelector('[data-field="sort"]').value,
+            enabled: button.dataset.act === "toggle" ? !row.enabled : row.enabled,
+          });
+          if (!result.ok) {
+            window.alert(result.message || "保存失败");
+            return;
+          }
+          paintAds(root);
+        });
+      });
+    }
+
+    function readAdFile(file, slot, error) {
+      const rules = {
+        main: { still: 150 * 1024, gif: 800 * 1024 },
+        foot: { still: 150 * 1024, gif: 800 * 1024 },
+        sheet: { still: 150 * 1024, gif: 500 * 1024 },
+      }[slot];
+      if (!file || !rules) {
+        error.textContent = "请上传图片";
+        return Promise.resolve("");
+      }
+      const gif = /gif$/i.test(file.type) || /\.gif$/i.test(file.name);
+      const limit = gif ? rules.gif : rules.still;
+      if (file.size > limit) {
+        error.textContent = `${gif ? "GIF" : "图片"}不能超过 ${Math.round(limit / 1000)}KB`;
+        return Promise.resolve("");
+      }
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => {
+          error.textContent = "读取图片失败";
+          resolve("");
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
     document.querySelector("#logout").addEventListener("click", async () => {
       await api("/api/admin/logout");
       showLogin();

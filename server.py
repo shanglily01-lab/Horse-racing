@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import accounts
+import ads
 import bots
 import db
 import pay
@@ -34,11 +35,17 @@ class Handler(SimpleHTTPRequestHandler):
             room, key = self._player()
             self._json(self._view(room, key))
             return
+        if path == "/api/ads":
+            self._json({"ok": True, "slots": ads.public()})
+            return
+        if path.startswith("/ads/"):
+            self._ad_file(path[len("/ads/"):])
+            return
         if path in ("/admin", "/admin/"):
             self.path = "/admin.html"
             super().do_GET()
             return
-        if path.startswith("/data") or path.startswith("/accounts"):
+        if path.startswith("/data") or path.startswith("/accounts") or any(part.startswith(".") for part in path.split("/")):
             self.send_error(404)
             return
         if path in ("/", "/index.html"):
@@ -56,6 +63,12 @@ class Handler(SimpleHTTPRequestHandler):
             address = pay.read_tron_qr(raw)
             self._json({"ok": bool(address), "address": address, "message": "" if address else "Could not read the QR code"})
             return
+        if path == "/api/admin/ad":
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            if length > 1_400_000:
+                self.close_connection = True
+                self._json({"ok": False, "message": "文件太大"})
+                return
         body = self._body()
         if path in ("/api/bet", "/api/refund", "/api/close", "/api/next", "/api/refill"):
             kicked = self._kicked_payload(body)
@@ -321,6 +334,21 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": message == "", "message": message}
         if path == "/api/admin/online":
             return {"ok": True, "message": "", **rooms.FLOOR.snapshot()}
+        if path == "/api/admin/ads":
+            return {"ok": True, "message": "", "rows": ads.admin_rows()}
+        if path == "/api/admin/ad":
+            message, row = ads.save(
+                body.get("slot", ""),
+                body.get("href", ""),
+                body.get("sort", 0),
+                body.get("enabled", True),
+                body.get("image", ""),
+                body.get("id", ""),
+            )
+            return {"ok": message == "", "message": message, "row": row}
+        if path == "/api/admin/ad/delete":
+            message = ads.delete(body.get("id", ""))
+            return {"ok": message == "", "message": message}
         return {"ok": False, "message": "这个操作不允许"}
 
     def _admin_live(self, name):
@@ -380,6 +408,18 @@ class Handler(SimpleHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except json.JSONDecodeError:
             return {}
+
+    def _ad_file(self, name):
+        path = ads.open_file(name)
+        if path is None:
+            self.send_error(404)
+            return
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ads.mime(path.suffix))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _json(self, payload):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")

@@ -128,6 +128,18 @@ SCHEMA = (
         created INT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ads (
+        id VARCHAR(16) NOT NULL PRIMARY KEY,
+        slot VARCHAR(16) NOT NULL,
+        href VARCHAR(300) NOT NULL DEFAULT '',
+        sort_no INT NOT NULL DEFAULT 0,
+        enabled TINYINT NOT NULL DEFAULT 1,
+        ext VARCHAR(8) NOT NULL,
+        created INT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ads_slot ON ads (slot, enabled, sort_no)",
 )
 
 
