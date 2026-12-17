@@ -259,7 +259,32 @@ function seat() {
 }
 
 function clientToken() {
-  return sessionStorage.getItem("horse-token") || "";
+  return localStorage.getItem("horse-token") || sessionStorage.getItem("horse-token") || "";
+}
+
+function keepToken(token) {
+  const value = String(token || "");
+  if (!value) {
+    localStorage.removeItem("horse-token");
+    sessionStorage.removeItem("horse-token");
+    return;
+  }
+  localStorage.setItem("horse-token", value);
+  sessionStorage.setItem("horse-token", value);
+}
+
+function rememberUser(name) {
+  const value = String(name || "").trim();
+  if (value) localStorage.setItem("horse-known", value);
+}
+
+function paintGuestEntry() {
+  const button = document.querySelector("#login");
+  if (!button) return;
+  const register = !localStorage.getItem("horse-known") && !clientToken();
+  button.dataset.i18n = register ? "register" : "login";
+  button.dataset.mode = register ? "register" : "login";
+  button.textContent = t(register ? "register" : "login");
 }
 
 function clientId() {
@@ -944,26 +969,47 @@ function render() {
 
   document.querySelector("#refund").hidden = phase !== "bet";
   document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
-  const signedIn = Boolean(sessionStorage.getItem("horse-token"));
+  const signedIn = Boolean(clientToken());
   document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0 && signedIn);
 }
 
 let stateBusy = false;
+let refreshQueued = false;
+let authGen = 0;
+
+function adoptPurse(coins) {
+  const amount = Number(coins);
+  if (!Number.isFinite(amount) || !state || !state.seats || !state.seats[0]) return;
+  const mine = state.seats[0];
+  if (betSum(mine.bets) > 0) return;
+  leadBets = null;
+  mine.medals = amount;
+  paintCoins(amount);
+  render();
+}
 
 async function refresh() {
-  if (stateBusy) return;
+  if (stateBusy) {
+    refreshQueued = true;
+    return;
+  }
   stateBusy = true;
   const mine = stateGen;
+  const auth = authGen;
   const token = clientToken();
   try {
     const response = await fetch("/api/state", { headers: { "X-Token": token, "X-Client": clientId() } });
     const next = await response.json();
-    if (mine !== stateGen) return;
+    if (mine !== stateGen || auth !== authGen) return;
     if (kickAside(next, token)) return;
     apply(next);
   } catch (error) {
   } finally {
     stateBusy = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      refresh();
+    }
   }
 }
 
@@ -1128,13 +1174,13 @@ boardEl.addEventListener("mousedown", (event) => {
 });
 boardEl.addEventListener("click", (event) => {
   if (event.target.closest("#stake-btn")) {
-    if (sessionStorage.getItem(TOKEN_KEY)) openProfile("stake");
+    if (clientToken()) openProfile("stake");
     else openAuth("login");
     return;
   }
   const cell = event.target.closest("td[data-key]");
   if (!cell || !state || state.phase !== "bet") return;
-  if (!sessionStorage.getItem("horse-token")) {
+  if (!clientToken()) {
     openAuth("login");
     return;
   }
@@ -1385,9 +1431,10 @@ function closeAuth() {
 
 function kickAside(payload, token) {
   if (!payload || !payload.kicked) return false;
-  const current = sessionStorage.getItem(TOKEN_KEY) || "";
+  const current = clientToken();
   if (token && token === current) {
-    sessionStorage.removeItem(TOKEN_KEY);
+    keepToken("");
+    paintGuestEntry();
     closeMenu();
     closeProfile();
     closeBonus();
@@ -1414,7 +1461,7 @@ async function authPost(url, body) {
   }
 }
 
-document.querySelector("#login").addEventListener("click", () => openAuth("login"));
+document.querySelector("#login").addEventListener("click", () => openAuth(document.querySelector("#login").dataset.mode === "login" ? "login" : "register"));
 document.querySelector("#auth-switch").addEventListener("click", () => {
   const next = authMode === "recover" ? "login" : (authMode === "register" ? "login" : "register");
   const saved = rememberedLogin();
@@ -1443,13 +1490,14 @@ function closeMenu() {
 }
 
 function logout() {
-  const token = sessionStorage.getItem(TOKEN_KEY) || "";
-  sessionStorage.removeItem(TOKEN_KEY);
+  const token = clientToken();
+  keepToken("");
   closeMenu();
   closeProfile();
   closeBonus();
   closeRules();
   showUser("");
+  paintGuestEntry();
   authPost("/api/logout", { token });
 }
 
@@ -1808,9 +1856,14 @@ authForm.addEventListener("submit", async (event) => {
   if (authMode === "login") {
     storeLogin(authForm.name.value, authForm.password.value, document.querySelector("#remember-password").checked);
   }
-  sessionStorage.setItem(TOKEN_KEY, payload.token);
+  authGen += 1;
+  leadBets = null;
+  keepToken(payload.token);
+  rememberUser((payload.profile && payload.profile.name) || authForm.name.value);
   showUser(payload.profile || payload.name);
+  if (payload.profile) adoptPurse(payload.profile.coins);
   closeAuth();
+  refresh();
 });
 
 function applyLang() {
@@ -1848,6 +1901,7 @@ function applyLang() {
     showFinish();
   }
   applySound();
+  paintGuestEntry();
 }
 
 function applySound() {
@@ -1868,14 +1922,19 @@ function applySound() {
   if (state && state.phase === "race" && state.remain > 0.35 && !atFinish()) gallop.play().catch(() => {});
 }
 
+const savedToken = localStorage.getItem("horse-token") || sessionStorage.getItem("horse-token") || "";
+if (savedToken) keepToken(savedToken);
 applyLang();
 preloadFilms();
-
-const savedToken = sessionStorage.getItem(TOKEN_KEY);
 if (savedToken) {
   authPost("/api/me", { token: savedToken }).then((payload) => {
     if (payload.kicked) return;
-    if (payload.ok) showUser(payload.profile || payload.name);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (payload.ok) {
+      rememberUser((payload.profile && payload.profile.name) || payload.name);
+      showUser(payload.profile || payload.name);
+    } else {
+      keepToken("");
+      paintGuestEntry();
+    }
   });
 }

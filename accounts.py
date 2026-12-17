@@ -109,6 +109,29 @@ def register(name, password, invite=""):
         return "", token, users[key]["name"]
 
 
+def _ensure_start(user):
+    """A registered account that has never staked still has its starting coins."""
+    if user is None or user.get("bot"):
+        return
+    key = str(user.get("name") or "").strip().lower()
+    if not key:
+        return
+    if int(user.get("coins") or 0) > 0:
+        return
+    if db.has_staked(key):
+        return
+    user["coins"] = START_COINS
+    db.set_coins(key, START_COINS)
+
+
+def ensure_start(key):
+    key = str(key or "").strip().lower()
+    if not key or key.startswith("guest:"):
+        return
+    with _lock:
+        _ensure_start(_load().get(key))
+
+
 def login(name, password):
     name = str(name or "").strip()
     password = str(password or "")
@@ -118,6 +141,7 @@ def login(name, password):
             return "Name or password is wrong", "", ""
         if user.get("blocked"):
             return "This account is blocked", "", ""
+        _ensure_start(user)
         token = _issue(user["name"])
         return "", token, user["name"]
 

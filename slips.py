@@ -183,6 +183,10 @@ def _slip(key, table_id):
         slip["round"] = None
         slip["paid"] = None
         slip["table"] = table_id
+    if not key.startswith("guest:") and not slip.get("bets") and int(slip.get("medals") or 0) == 0:
+        saved = db.coins_of(key)
+        if saved > 0:
+            slip["medals"] = saved
     return slip
 
 

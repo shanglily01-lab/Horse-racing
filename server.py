@@ -129,6 +129,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _view(self, room, key):
         self._prepare(room)
+        if key and not str(key).startswith("guest:"):
+            accounts.ensure_start(key)
         payload = room.table.state()
         payload["feed"] = bots.feed(room.id)
         payload["table"] = room.id

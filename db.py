@@ -823,6 +823,22 @@ def coins_of(name_key):
     return int(row[0])
 
 
+def has_staked(name_key):
+    name_key = str(name_key or "").strip().lower()
+    if not name_key:
+        return False
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM bet_history WHERE user_name=%s AND bet>0 LIMIT 1",
+                (name_key,),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row is not None
+
+
 def display_name(name_key):
     name_key = str(name_key or "").strip().lower()
     if not name_key:
