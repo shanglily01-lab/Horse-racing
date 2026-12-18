@@ -129,7 +129,6 @@ const MESSAGES = {
   "That bet is not allowed": "这个下注不行",
   "1000 coins max on one cell": "一格最多 1000",
   "Can't claim now": "现在不能领取",
-  "Log in to get coins": "注册登录后才有金币",
   "That invite code is wrong": "邀请码不对",
   "Already checked in today": "今天已经签过了",
   "Try again": "请再试一次",
@@ -346,6 +345,7 @@ async function post(url, body) {
   if (betting && !payload.ok) undoBet(payloadBody.code, payloadBody.amount);
   if (mine !== serial) return;
   if (kickAside(payload, payloadBody.token)) return;
+  if (payload.message === "Log in to get coins") payload.message = "";
   note = payload.message || "";
   apply(payload.state);
 }
@@ -969,8 +969,7 @@ function render() {
 
   document.querySelector("#refund").hidden = phase !== "bet";
   document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
-  const signedIn = Boolean(clientToken());
-  document.querySelector("#refill").hidden = !(phase === "bet" && seat().medals === 0 && signedIn);
+  document.querySelector("#refill").hidden = true;
 }
 
 let stateBusy = false;
@@ -1944,12 +1943,39 @@ function mountAd(row, slide) {
     node.href = row.href;
     node.target = "_blank";
     node.rel = "noopener noreferrer";
+    node.addEventListener("click", () => noteAd(row.id, "click"));
   }
   const img = document.createElement("img");
   img.alt = "";
+  img.addEventListener("load", () => noteAd(row.id, "view"), { once: true });
   img.src = row.src;
   node.appendChild(img);
   return node;
+}
+
+const adNoted = new Map();
+
+function noteAd(id, kind) {
+  if (!id || (kind !== "view" && kind !== "click")) return;
+  const key = kind + ":" + id;
+  const now = Date.now();
+  if (now - (adNoted.get(key) || 0) < (kind === "click" ? 800 : 500)) return;
+  adNoted.set(key, now);
+  const body = JSON.stringify({ id: id, kind: kind });
+  try {
+    if (navigator.sendBeacon) {
+      const sent = navigator.sendBeacon("/api/ad/stat", new Blob([body], { type: "application/json" }));
+      if (sent) return;
+    }
+  } catch (err) {
+    /* fall through to fetch */
+  }
+  fetch("/api/ad/stat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body,
+    keepalive: true,
+  }).catch(() => {});
 }
 
 function paintSlot(slot, slide) {

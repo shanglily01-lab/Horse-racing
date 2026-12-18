@@ -7,8 +7,8 @@
 set -euo pipefail
 
 DOMAIN="jphorseracing.xyz"
-APP_DIR="/opt/horse-racing"
-APP_USER="horserace"
+APP_DIR="/home/ubuntu/Horse-racing"
+APP_USER="ubuntu"
 APP_PORT="8765"
 WEBROOT="/var/www/letsencrypt"
 CERTBOT="/opt/certbot/bin/certbot"

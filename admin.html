@@ -664,6 +664,8 @@
       const payload = await api("/api/admin/ads");
       const rows = payload.ok ? (payload.rows || []) : [];
       const slots = { main: "主广告 1120×108", foot: "底部 1120×88", sheet: "弹层 720×80" };
+      const views = rows.reduce((sum, row) => sum + (Number(row.views) || 0), 0);
+      const clicks = rows.reduce((sum, row) => sum + (Number(row.clicks) || 0), 0);
       root.innerHTML = `
         <form class="panel" id="ad-new">
           <div class="row">
@@ -677,23 +679,32 @@
             <label>排序<input name="sort" inputmode="numeric" value="0"></label>
           </div>
           <p class="note">JPG、PNG 不超过 150KB。主广告和底部的 GIF 不超过 800KB，弹层 GIF 不超过 500KB。同一位置按排序轮播，每 5 秒换一张。没有广告时，页面上的广告位会隐藏。</p>
+          <p class="note">图片显示出来记 1 次浏览，点开链接记 1 次点击。点击率 = 点击 ÷ 浏览。轮播再次出现，或重新打开弹层，会再记一次浏览。</p>
           <p class="error" id="ad-error">${esc(payload.message || "")}</p>
           <button class="gold" type="submit">上传</button>
         </form>
+        <div class="stats">
+          <div class="stat"><span>浏览</span><b>${views}</b></div>
+          <div class="stat"><span>点击</span><b>${clicks}</b></div>
+          <div class="stat"><span>点击率</span><b>${adRate(views, clicks)}</b></div>
+        </div>
         <div class="panel scroll"><table>
-          <thead><tr><th>图片</th><th>位置</th><th>链接</th><th>排序</th><th>状态</th><th></th></tr></thead>
+          <thead><tr><th>图片</th><th>位置</th><th>链接</th><th>排序</th><th>浏览</th><th>点击</th><th>点击率</th><th>状态</th><th></th></tr></thead>
           <tbody>${rows.map((row) => `<tr data-id="${esc(row.id)}">
             <td><img class="ad-thumb" alt="" src="${esc(row.src)}"></td>
             <td>${esc(slots[row.slot] || row.slot)}<br><span class="note">${esc(String(row.ext || "").toUpperCase())} · ${row.bytes ? Math.ceil(row.bytes / 1024) + "KB" : "文件丢失"}</span></td>
             <td><input data-field="href" value="${esc(row.href || "")}"></td>
             <td><input data-field="sort" value="${esc(row.sort)}" inputmode="numeric"></td>
+            <td>${Number(row.views) || 0}</td>
+            <td>${Number(row.clicks) || 0}</td>
+            <td>${adRate(row.views, row.clicks)}</td>
             <td>${row.enabled ? '<span class="tag ok">开启</span>' : '<span class="tag no">关闭</span>'}</td>
             <td class="tools">
               <button type="button" class="ghost" data-act="save">保存</button>
               <button type="button" class="ghost" data-act="toggle">${row.enabled ? "关闭" : "开启"}</button>
               <button type="button" class="bad" data-act="delete">删除</button>
             </td>
-          </tr>`).join("") || `<tr><td colspan="6">还没有广告</td></tr>`}
+          </tr>`).join("") || `<tr><td colspan="9">还没有广告</td></tr>`}
           </tbody>
         </table></div>`;
       root.querySelector("#ad-new").addEventListener("submit", async (event) => {
@@ -746,6 +757,13 @@
           paintAds(root);
         });
       });
+    }
+
+    function adRate(views, clicks) {
+      const seen = Number(views) || 0;
+      const hits = Number(clicks) || 0;
+      if (!seen) return "—";
+      return `${(hits * 100 / seen).toFixed(1)}%`;
     }
 
     function readAdFile(file, slot, error) {

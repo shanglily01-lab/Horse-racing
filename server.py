@@ -87,13 +87,22 @@ class Handler(SimpleHTTPRequestHandler):
                 message = room.table.next_round()
             else:
                 message = slips.refill(key, room.table, room.id)
-            self._json({"ok": message == "", "message": message, "state": self._view(room, key)})
+            if message == "Log in to get coins":
+                message = ""
+                ok = False
+            else:
+                ok = message == ""
+            self._json({"ok": ok, "message": message, "state": self._view(room, key)})
             return
         elif path == "/api/pay/notify":
             self._pay_notify(body)
             return
         elif path in ("/api/register", "/api/login", "/api/logout", "/api/me", "/api/profile", "/api/cash", "/api/checkin", "/api/recover"):
             self._json(self._account(path, body))
+            return
+        elif path == "/api/ad/stat":
+            ads.record(body.get("id", ""), body.get("kind", ""), visits.client_ip(self))
+            self._json({"ok": True})
             return
         elif path.startswith("/api/admin/"):
             if path == "/api/admin/backup":

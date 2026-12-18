@@ -136,7 +136,9 @@ SCHEMA = (
         sort_no INT NOT NULL DEFAULT 0,
         enabled TINYINT NOT NULL DEFAULT 1,
         ext VARCHAR(8) NOT NULL,
-        created INT NOT NULL
+        created INT NOT NULL,
+        views INT NOT NULL DEFAULT 0,
+        clicks INT NOT NULL DEFAULT 0
     )
     """,
     "CREATE INDEX IF NOT EXISTS ads_slot ON ads (slot, enabled, sort_no)",
@@ -252,9 +254,19 @@ def ensure():
                 for statement in SCHEMA:
                     _script(cur, statement)
                 cur.execute("CREATE INDEX IF NOT EXISTS user_recent ON bet_history (user_name, id)")
+                _ads_counters(cur)
             conn.commit()
         _import_mysql_if_empty()
         _ready = True
+
+
+def _ads_counters(cur):
+    cur.execute("PRAGMA table_info(ads)")
+    names = {row[1] for row in cur.fetchall()}
+    if "views" not in names:
+        cur.execute("ALTER TABLE ads ADD COLUMN views INT NOT NULL DEFAULT 0")
+    if "clicks" not in names:
+        cur.execute("ALTER TABLE ads ADD COLUMN clicks INT NOT NULL DEFAULT 0")
 
 
 def ping():

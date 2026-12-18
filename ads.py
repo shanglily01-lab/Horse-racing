@@ -3,6 +3,7 @@
 import base64
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,9 @@ SLOTS = {
 _ID = re.compile(r"[a-f0-9]{16}")
 _FILE = re.compile(r"[a-f0-9]{16}\.(gif|png|jpg)")
 _SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+_COLUMNS = "id, slot, href, sort_no, enabled, ext, created, views, clicks"
+_seen = {}
+_seen_lock = threading.Lock()
 
 
 def public():
@@ -29,6 +33,27 @@ def public():
         if item:
             grouped[row[1]].append(item)
     return grouped
+
+
+def record(ad_id, kind, ip):
+    kind = "clicks" if str(kind or "") == "click" else "views" if str(kind or "") == "view" else ""
+    ad_id = str(ad_id or "").strip().lower()
+    if not kind or not _ID.fullmatch(ad_id):
+        return
+    stamp = time.monotonic()
+    key = (str(ip or "")[:64], ad_id, kind)
+    with _seen_lock:
+        if stamp - _seen.get(key, 0) < 1:
+            return
+        _seen[key] = stamp
+        if len(_seen) > 4000:
+            cutoff = stamp - 30
+            for old in [item for item, seen in _seen.items() if seen < cutoff]:
+                _seen.pop(old, None)
+    db.ensure()
+    with db.connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE ads SET {kind}={kind}+1 WHERE id=%s AND enabled=1", (ad_id,))
 
 
 def admin_rows():
@@ -119,7 +144,7 @@ def save(slot, href, sort, enabled, image, ad_id=""):
                     "INSERT INTO ads (id, slot, href, sort_no, enabled, ext, created) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                     (new_id, slot, link, order, on, ext, int(time.time())),
                 )
-            cur.execute("SELECT id, slot, href, sort_no, enabled, ext, created FROM ads WHERE id=%s", (new_id,))
+            cur.execute(f"SELECT {_COLUMNS} FROM ads WHERE id=%s", (new_id,))
             row = cur.fetchone()
     return "", _admin_item(row)
 
@@ -147,7 +172,7 @@ def _rows(where):
     with db.connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, slot, href, sort_no, enabled, ext, created FROM ads "
+                f"SELECT {_COLUMNS} FROM ads "
                 + where
                 + " ORDER BY sort_no ASC, created ASC"
             )
@@ -176,6 +201,8 @@ def _admin_item(row):
         "src": f"/ads/{row[0]}.{row[5]}",
         "bytes": size,
         "created": row[6],
+        "views": int(row[7] or 0),
+        "clicks": int(row[8] or 0),
     }
 
 
