@@ -4,6 +4,7 @@ import html
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 import threading
@@ -22,6 +23,7 @@ SITE = "https://jphorseracing.xyz/"
 APP = "https://t.me/jphorsebot/jphorseracing"
 GROUP = "https://t.me/horseracingdis"
 CAPTION_LIMIT = 1024
+CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
 _sent = set()
 _inflight = set()
@@ -118,9 +120,9 @@ def _named(rows, lookup):
         if won <= 0:
             continue
         if lookup:
-            name = db.display_name(key) or str(key)
+            name = _plain_name(db.display_name(key), key)
         else:
-            name = str(key or "").strip()
+            name = _plain_name(key)
         if name:
             named.append((name, won))
     named.sort(key=lambda row: row[1], reverse=True)
@@ -142,6 +144,14 @@ CHEERS = (
 )
 
 
+def _plain_name(name, fallback=""):
+    for value in (name, fallback, "Player"):
+        text = str(value or "").strip()
+        if text and not CJK.search(text):
+            return text
+    return "Player"
+
+
 def _cheer(won, index):
     for minimum, sets in CHEERS:
         if won >= minimum:
@@ -153,7 +163,7 @@ def _footer():
     return (
         f'\n\n▶ <a href="{SITE}">jphorseracing.xyz</a>'
         f'\n▶ <a href="{APP}">t.me/jphorsebot/jphorseracing</a>'
-        f'\n▶ 加入群讨论 <a href="{GROUP}">@horseracingdis</a>'
+        f'\n▶ Join the discussion <a href="{GROUP}">@horseracingdis</a>'
     )
 
 
@@ -162,7 +172,7 @@ def _play_button():
         "inline_keyboard": [
             [{"text": "▶ Play now", "url": SITE}],
             [{"text": "▶ Open in Telegram", "url": APP}],
-            [{"text": "加入群讨论 @horseracingdis", "url": GROUP}],
+            [{"text": "▶ Join discussion @horseracingdis", "url": GROUP}],
         ],
     })
 
@@ -172,7 +182,7 @@ def _caption(table_id, round_no, code, odds, players, bots):
         f"<b>Race {round_no}</b> · Table {table_id}",
         f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>",
     ]
-    rows = list(players) + list(bots)
+    rows = [(_plain_name(name), won) for name, won in list(players) + list(bots)]
     rows.sort(key=lambda row: row[1], reverse=True)
     if rows:
         lines.append("")
@@ -183,7 +193,10 @@ def _caption(table_id, round_no, code, odds, players, bots):
     room = CAPTION_LIMIT - len(footer)
     if len(text) > room:
         text = text[:room].rsplit("\n", 1)[0].rstrip() + "\n…"
-    return text + footer
+    caption = text + footer
+    if CJK.search(caption):
+        caption = CJK.sub("", caption)
+    return caption
 
 
 class _IPv4Connection(http.client.HTTPSConnection):
