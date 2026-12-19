@@ -8,7 +8,7 @@ const TEXT = {
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
     changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
     remember: "Remember password",
-    logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND", joinTg: "JOIN TG", guide: "GUIDE",
+    logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND", joinTg: "JOIN", guide: "GUIDE",
     deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
     inviteCode: "INVITE CODE (OPTIONAL)", inviteBlank: "Leave blank if you have no code",
     inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
@@ -17,6 +17,27 @@ const TEXT = {
     stakeHint: "Bet size: 1–300",
     last10: "LAST 10 ODDS", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
+    registerReward: "Register to bet. New accounts get 500 coins.",
+    loginToBet: "Log in to bet.",
+    winnerLine: "Winner {code} at {odds}x",
+    settleLine: "Bet {bet}, won {won}, this race {net}",
+    noBetRound: "No bet this race",
+    wonAmount: "Won {n}",
+    secLeft: "SEC",
+    tapToBet: "Tap a cell to bet {n} coins each time.",
+    closingSoon: "Betting closes in {n} seconds.",
+    closingSoonOne: "Betting closes in 1 second.",
+    raceRunning: "Betting closed. Watch the race.",
+    nextSoon: "Next race starts in a few seconds.",
+    playHint: "Each cell is two horses, either order. Smaller number first, such as 1-6.",
+    tapHint: "Each tap adds {n} coins. One cell holds at most 1000.",
+    checkinQuick: "CHECK IN +100",
+    checkinRemind: "Daily check-in gives 100 coins.",
+    nameHint: "Name: 3 to 16 letters or numbers.",
+    passwordHint: "Password: 4 to 32 characters.",
+    loginHint: "Bind an email after login if you want to recover this account.",
+    clearHint: "Clear all bets this race",
+    needCoins: "Not enough coins. Check in or deposit from the account menu.",
     bannerWon: "{name} won {n}", someone: "Someone",
     phaseBet: "Bet", phaseRace: "Running", phaseResult: "Result",
     race: "Race {n}",
@@ -62,6 +83,27 @@ const TEXT = {
     stakeHint: "单次下注设置：1～300",
     last10: "近 10 场", roundCol: "场次", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
+    registerReward: "注册后可下注，新账号送 500 金币。",
+    loginToBet: "登录后才能下注。",
+    winnerLine: "中奖 {code}，{odds} 倍",
+    settleLine: "下注 {bet}，赢得 {won}，本场 {net}",
+    noBetRound: "本场没有下注",
+    wonAmount: "赢得 {n}",
+    secLeft: "秒",
+    tapToBet: "点格子下注，每次 {n} 金币。",
+    closingSoon: "还有 {n} 秒封盘。",
+    closingSoonOne: "还有 1 秒封盘。",
+    raceRunning: "已经封盘，请看比赛。",
+    nextSoon: "几秒后开始下一场。",
+    playHint: "每格是两匹马，不分先后。小号在前，例如 1-6。",
+    tapHint: "每点一次加 {n} 金币。一格最多 1000。",
+    checkinQuick: "签到 +100",
+    checkinRemind: "每日签到可领 100 金币。",
+    nameHint: "名字用 3 到 16 位字母或数字。",
+    passwordHint: "密码用 4 到 32 位。",
+    loginHint: "登录后绑定邮箱，以后才能找回账号。",
+    clearHint: "撤回本场全部下注",
+    needCoins: "金币不够。可在账号菜单里签到或充值。",
     bannerWon: "{name} 赢得 {n}", someone: "有人",
     phaseBet: "下注", phaseRace: "开跑", phaseResult: "结算",
     race: "第 {n} 场",
@@ -121,6 +163,7 @@ const MESSAGES = {
   "Bet 1 to 300 coins": "单次下注请填 1 到 300",
   "Enter a coin amount": "请填写金币数量",
   "Not enough coins": "金币数量不足",
+  "Not enough coins. Check in or deposit from the account menu.": "金币不够。可在账号菜单里签到或充值。",
   "Log in again": "请重新登录",
   "That action is not allowed": "这个操作不行",
   "Betting is closed": "已经封盘",
@@ -296,9 +339,17 @@ function paintGuestEntry() {
   const button = document.querySelector("#login");
   if (!button) return;
   const register = unregisteredGuest();
-  button.dataset.i18n = register ? "register" : "login";
-  button.dataset.mode = register ? "register" : "login";
-  button.textContent = t(register ? "register" : "login");
+  const key = register ? "register" : "login";
+  button.dataset.mode = key;
+  const label = button.querySelector("[data-i18n]");
+  if (label) {
+    label.dataset.i18n = key;
+    label.textContent = t(key);
+  }
+  const registerIcon = button.querySelector(".icon-register");
+  const loginIcon = button.querySelector(".icon-login");
+  if (registerIcon) registerIcon.hidden = !register;
+  if (loginIcon) loginIcon.hidden = register;
   paintGuideButton();
 }
 
@@ -471,9 +522,9 @@ function showFinish() {
     return;
   }
   const mine = myWinAmount();
+  finishEl.textContent = clientToken() ? fill("wonAmount", mine) : `${state.winner.code} · ${state.winner.odds}`;
   if (finishEl.dataset.round !== String(state.round)) {
     finishEl.dataset.round = String(state.round);
-    finishEl.textContent = `${mine}[${state.winner.odds}]`;
     finishEl.classList.remove("flash");
     void finishEl.offsetWidth;
     finishEl.classList.add("flash");
@@ -569,6 +620,12 @@ function runCoinTick() {
 
 function paintCoins(next) {
   const el = document.querySelector("#coins");
+  if (!clientToken()) {
+    shownCoins = null;
+    coinGoal = 0;
+    el.textContent = "—";
+    return;
+  }
   const value = Math.max(0, Number(next) || 0);
   if (shownCoins === null) {
     shownCoins = value;
@@ -949,25 +1006,78 @@ function renderRecent() {
     ${rows}`;
 }
 
+function fillPair(key, code, odds) {
+  return t(key).replace("{code}", code).replace("{odds}", odds);
+}
+
+function signedCoins(value) {
+  const amount = Number(value) || 0;
+  return amount > 0 ? `+${amount}` : String(amount);
+}
+
+function guestBetHint() {
+  return unregisteredGuest() ? t("registerReward") : t("loginToBet");
+}
+
+function betCallout() {
+  if (!clientToken()) return guestBetHint();
+  const seconds = Math.max(0, Math.ceil(state.remain || 0));
+  if (seconds === 1) return t("closingSoonOne");
+  if (seconds <= 10) return t("closingSoon").replace("{n}", seconds);
+  return t("tapToBet").replace("{n}", stake);
+}
+
+function paintHints() {
+  const hint = document.querySelector("#play-hint");
+  const quick = document.querySelector("#checkin-quick");
+  if (!hint || !quick) return;
+  const lines = [t("playHint")];
+  if (clientToken()) lines.push(t("tapHint").replace("{n}", stake));
+  if (clientToken() && profile && !profile.checked) lines.push(t("checkinRemind"));
+  if (state && (state.phase === "result" || pastFinish())) lines.push(t("nextSoon"));
+  hint.textContent = lines.join(" ");
+  quick.hidden = !(clientToken() && profile && !profile.checked);
+  const refund = document.querySelector("#refund");
+  if (refund) refund.title = t("clearHint");
+}
+
+function settleCopy() {
+  const winner = state.winner || {};
+  const head = fillPair("winnerLine", winner.code || "", winner.odds || 0);
+  if (!clientToken()) return [head, guestBetHint()];
+  const { bet, won } = raceScore(state);
+  if (bet <= 0) return [head, t("noBetRound")];
+  const line = t("settleLine")
+    .replace("{bet}", bet)
+    .replace("{won}", won)
+    .replace("{net}", signedCoins(won - bet));
+  return [head, line];
+}
+
 function setCallout() {
   if (state.phase === "bet" || pastFinish()) {
-    if (calloutEl.dataset.mode === "bet") return;
-    calloutEl.dataset.mode = "bet";
-    calloutEl.className = "callout blink";
-    calloutEl.textContent = t("place");
+    const guest = !clientToken();
+    const text = betCallout();
+    const mode = `bet:${text}`;
+    if (calloutEl.dataset.mode === mode) return;
+    calloutEl.dataset.mode = mode;
+    calloutEl.className = guest ? "callout" : "callout blink";
+    calloutEl.textContent = text;
     return;
   }
   if (state.phase === "result") {
-    calloutEl.dataset.mode = "result";
-    calloutEl.className = "callout";
-    calloutEl.textContent = `${state.winner.code} · ${state.winner.odds}`;
+    const lines = settleCopy();
+    const mode = `result:${lines.join("|")}`;
+    if (calloutEl.dataset.mode === mode) return;
+    calloutEl.dataset.mode = mode;
+    calloutEl.className = "callout result";
+    calloutEl.innerHTML = `<span>${escapeHtml(lines[0])}</span><span>${escapeHtml(lines[1])}</span>`;
     return;
   }
   if (calloutEl.dataset.mode === "race") return;
   calloutEl.dataset.mode = "race";
-  calloutEl.className = "callout run";
-  const band = "&gt;&gt;".repeat(80);
-  calloutEl.innerHTML = `<span class="ticker"><span>${band}</span><span>${band}</span></span>`;
+  calloutEl.className = "callout";
+  calloutEl.textContent = t("raceRunning");
 }
 
 function render() {
@@ -980,7 +1090,8 @@ function render() {
   paintBanner();
 
   noteEl.textContent = say(note);
-  paintCoins(seat().medals);
+  paintCoins(clientToken() ? seat().medals : 0);
+  paintHints();
   renderRecent();
 
   document.querySelector("#refund").hidden = phase !== "bet";
@@ -1030,17 +1141,23 @@ async function refresh() {
 
 function paintTimer() {
   const el = document.querySelector("#timer");
+  const num = document.querySelector("#timer-num");
+  const unit = document.querySelector("#timer-unit");
   if (!state || state.phase !== "bet") {
-    el.textContent = "";
+    num.textContent = "";
     el.classList.remove("warn");
+    el.hidden = true;
     stopWarn();
     return;
   }
   const seconds = Math.max(0, Math.ceil(state.remain));
-  el.textContent = String(seconds);
+  el.hidden = false;
+  num.textContent = String(seconds);
+  unit.textContent = t("secLeft");
   el.classList.toggle("warn", seconds <= 10);
   if (soundOn && seconds >= 1 && seconds <= 5) playWarnTick(seconds);
   else stopWarn();
+  if (state.phase === "bet") setCallout();
 }
 
 function cellClass(cell) {
@@ -1118,7 +1235,7 @@ function paintBoard() {
     const rows = ROW_SIZES.map((size, row) => {
       const cells = state.board.slice(cursor, cursor + size).map((cell) => {
         const mine = seat().bets[cell.code] || 0;
-        return `<td class="${cellClass(cell)}" data-key="${cell.code}">${cell.odds}${mine ? `<i>${mine}</i>` : ""}</td>`;
+        return `<td class="${cellClass(cell)}" data-key="${cell.code}"><span class="pair">${cell.code}</span><b>${cell.odds}</b>${mine ? `<i>${mine}</i>` : ""}</td>`;
       }).join("");
       cursor += size;
       return `<tr><td class="row-no"><span>${row + 1}</span></td>${cells}</tr>`;
@@ -1164,6 +1281,7 @@ function paintBoard() {
 function paintStake() {
   const button = boardEl.querySelector("#stake-btn");
   if (button) button.textContent = `${t("stake")} ${stake}`;
+  paintHints();
 }
 
 function stampBet(code) {
@@ -1190,13 +1308,13 @@ boardEl.addEventListener("mousedown", (event) => {
 boardEl.addEventListener("click", (event) => {
   if (event.target.closest("#stake-btn")) {
     if (clientToken()) openProfile("stake");
-    else openAuth("login");
+    else openGuestAuth();
     return;
   }
   const cell = event.target.closest("td[data-key]");
   if (!cell || !state || state.phase !== "bet") return;
   if (!clientToken()) {
-    openAuth("login");
+    openGuestAuth();
     return;
   }
   const code = cell.dataset.key;
@@ -1208,8 +1326,8 @@ boardEl.addEventListener("click", (event) => {
     return;
   }
   if (purse <= 0 || purse < stake) {
-    note = "Not enough coins";
-    noteEl.textContent = say(note);
+    note = t("needCoins");
+    noteEl.textContent = note;
     return;
   }
   const cost = Math.min(stake, 1000 - have, purse);
@@ -1366,6 +1484,7 @@ function showUser(next) {
   document.querySelector("#auth-guest").hidden = Boolean(name);
   document.querySelector("#auth-user").hidden = !name;
   paintGuideButton();
+  paintHints();
   document.querySelector("#user-name").textContent = name;
   document.querySelector("#avatar").setAttribute("aria-label", name || "Account");
   paintAvatar(profile && profile.avatar);
@@ -1403,6 +1522,14 @@ function setAuthMode(mode) {
   authForm.invite.required = false;
   authForm.invite.placeholder = t("inviteBlank");
   document.querySelector("#remember-row").hidden = mode !== "login";
+  const reward = document.querySelector("#auth-reward");
+  reward.hidden = mode !== "register";
+  reward.textContent = mode === "register" ? t("registerReward") : "";
+  const rule = document.querySelector("#auth-rule");
+  rule.hidden = recover;
+  rule.textContent = mode === "register"
+    ? `${t("nameHint")} ${t("passwordHint")}`
+    : (mode === "login" ? t("loginHint") : "");
   authError.textContent = "";
   authForm.password.autocomplete = mode === "register" ? "new-password" : "current-password";
 }
@@ -1423,6 +1550,10 @@ function storeLogin(name, password, remember) {
     return;
   }
   localStorage.setItem("horse-login", JSON.stringify({ name: String(name || ""), password: String(password || "") }));
+}
+
+function openGuestAuth() {
+  openAuth(unregisteredGuest() ? "register" : "login");
 }
 
 function openAuth(mode) {
@@ -1516,6 +1647,8 @@ function logout() {
   closeGuide();
   showUser("");
   paintGuestEntry();
+  paintHints();
+  paintCoins(0);
   authPost("/api/logout", { token });
 }
 
@@ -1812,6 +1945,8 @@ function closeGuide() {
 }
 
 document.querySelector("#guide-btn").addEventListener("click", openGuide);
+document.querySelector("#rules-btn").addEventListener("click", openRules);
+document.querySelector("#checkin-quick").addEventListener("click", () => openBonus("checkin"));
 document.querySelector("#guide-close").addEventListener("click", closeGuide);
 guideMask.addEventListener("click", (event) => {
   if (event.target === guideMask) closeGuide();
@@ -1957,6 +2092,8 @@ function applyLang() {
   }
   applySound();
   paintGuestEntry();
+  paintHints();
+  paintTimer();
 }
 
 function applySound() {

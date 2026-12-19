@@ -82,9 +82,10 @@ p { margin: 0; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   flex: none;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 12px 0 9px;
   border: 2px solid #e6b400;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffe56a 0%, #e6b400 100%);
@@ -95,6 +96,7 @@ p { margin: 0; }
   white-space: nowrap;
   box-shadow: 0 3px 0 #8a6400;
 }
+.guide-btn svg { width: 15px; height: 15px; flex: none; }
 .guide-btn[hidden] { display: none; }
 .guide-btn:hover { filter: brightness(1.08); }
 .guide-btn:active {
@@ -212,6 +214,13 @@ p { margin: 0; }
   border: 1px solid #c99600;
   color: #3a2a00;
 }
+#login {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+#login svg { width: 14px; height: 14px; flex: none; }
+#login svg[hidden] { display: none; }
 button.horse-head {
   display: inline-flex;
   align-items: center;
@@ -286,7 +295,7 @@ button.horse-head[aria-expanded="true"] {
 .sheet label { display: block; margin-top: 10px; color: #8fb4c8; font-size: 12px; letter-spacing: 0.08em; }
 #invite-row[hidden], #profile-code-row[hidden], #profile-mail-hint[hidden],
 #name-row[hidden], #password-row[hidden], #recover-row[hidden], #recover-email-row[hidden],
-#recover-note[hidden], #profile-mail-note[hidden], #stake-note[hidden], #profile-label[hidden],
+#recover-note[hidden], #auth-reward[hidden], #auth-rule[hidden], #profile-mail-note[hidden], #stake-note[hidden], #profile-label[hidden],
 #deposit-box[hidden], #deposit-usdt[hidden], #withdraw-box[hidden],
 #password-box[hidden], #remember-row[hidden] { display: none; }
 .sheet label.save-row {
@@ -392,17 +401,29 @@ h1 {
   z-index: 6;
   margin: 0;
   transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  color: #ffe500;
+  pointer-events: none;
+}
+#timer[hidden] { display: none; }
+#timer b {
   font-family: "DSEG7", monospace;
   font-size: 26px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
-  color: #ffe500;
   text-shadow: 1px 0 0 #1a1208, -1px 0 0 #1a1208, 0 1px 0 #1a1208, 0 -1px 0 #1a1208;
-  pointer-events: none;
 }
-#timer:empty { display: none; }
-#timer.warn { color: #f80000; }
+#timer span {
+  color: #fff6c2;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-shadow: 1px 0 0 #1a1208, -1px 0 0 #1a1208, 0 1px 0 #1a1208, 0 -1px 0 #1a1208;
+}
+#timer.warn, #timer.warn b, #timer.warn span { color: #f80000; }
 
 .track {
   position: relative;
@@ -505,6 +526,17 @@ h1 {
   letter-spacing: 0;
   line-height: 1;
   min-height: 0;
+}
+.callout.result {
+  display: grid;
+  gap: 2px;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  white-space: normal;
+}
+.callout.result span:last-child {
+  color: #f4ecdc;
+  font-size: 14px;
 }
 .callout .ticker {
   display: flex;
@@ -778,7 +810,22 @@ h1 {
   height: 52px;
   background: linear-gradient(180deg, #0c4664 0%, #08344c 100%);
 }
-.board td[data-key] { padding: 0; cursor: pointer; }
+.board td[data-key] { padding: 3px 2px 12px; cursor: pointer; }
+.board td .pair {
+  display: block;
+  color: #d7eef8;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+}
+.board td b {
+  display: block;
+  color: #ffe500;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+}
 .board td.row-no { width: 48px; background: #02131e; }
 .board td.row-no span {
   color: #fff;
@@ -930,6 +977,19 @@ h1 {
 }
 .note { color: var(--gold); font-size: 13px; padding: 0 16px 8px; }
 .note:empty { display: none; }
+.hint {
+  margin: 0;
+  padding: 8px 16px 0;
+  color: #c5d7e4;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.hint:empty { display: none; }
+#checkin-quick {
+  background: linear-gradient(180deg, #ffe56a 0%, #e6b400 100%);
+  border-color: #c99600;
+  color: #3a2a00;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -973,14 +1033,18 @@ h1 {
   h1 { font-size: 20px; letter-spacing: 0.02em; }
   .top { gap: 8px; }
   #race-no { font-size: 14px; }
-  #timer { font-size: 22px; min-height: 24px; }
+  #timer b { font-size: 22px; }
+  #timer span { font-size: 10px; }
   .finish-win { font-size: 22px; }
   .board th, .board td { font-size: 15px; border-width: 2px; }
   .board th { height: 30px; }
-  .board td { height: 46px; }
+  .board td { height: 50px; }
   .board td.row-no { width: 28px; }
   .board td.row-no span { font-size: 15px; }
+  .board td .pair { font-size: 10px; }
+  .board td b { font-size: 15px; }
   .board td i { right: 3px; bottom: 3px; font-size: 11px; }
+  .callout.result span:last-child { font-size: 13px; }
   #stake-btn {
     left: auto;
     right: 4px;
@@ -1008,6 +1072,8 @@ h1 {
   .user-menu { max-width: calc(100vw - 24px); }
   .auth-hint { flex-wrap: wrap; }
   .mask { padding: 12px; }
-  .guide-btn { padding: 0 10px; font-size: 12px; }
+  .guide-btn { padding: 0 10px 0 8px; font-size: 12px; gap: 4px; }
+  #login { gap: 4px; padding: 5px 8px; }
   .tg-btn { padding: 0 10px 0 8px; }
+  .hint { padding: 8px 10px 0; font-size: 11px; }
 }
