@@ -37,7 +37,8 @@ SCHEMA = (
         email_code VARCHAR(128) NOT NULL DEFAULT '',
         email_expires DOUBLE NOT NULL DEFAULT 0,
         email_sent DOUBLE NOT NULL DEFAULT 0,
-        recover_sent DOUBLE NOT NULL DEFAULT 0
+        recover_sent DOUBLE NOT NULL DEFAULT 0,
+        ip VARCHAR(64) NOT NULL DEFAULT ''
     )
     """,
     """
@@ -255,6 +256,7 @@ def ensure():
                     _script(cur, statement)
                 cur.execute("CREATE INDEX IF NOT EXISTS user_recent ON bet_history (user_name, id)")
                 _ads_counters(cur)
+                _account_ip(cur)
             conn.commit()
         _import_mysql_if_empty()
         _ready = True
@@ -267,6 +269,13 @@ def _ads_counters(cur):
         cur.execute("ALTER TABLE ads ADD COLUMN views INT NOT NULL DEFAULT 0")
     if "clicks" not in names:
         cur.execute("ALTER TABLE ads ADD COLUMN clicks INT NOT NULL DEFAULT 0")
+
+
+def _account_ip(cur):
+    cur.execute("PRAGMA table_info(account)")
+    names = {row[1] for row in cur.fetchall()}
+    if "ip" not in names:
+        cur.execute("ALTER TABLE account ADD COLUMN ip VARCHAR(64) NOT NULL DEFAULT ''")
 
 
 def ping():
@@ -395,6 +404,7 @@ def _user_row(key, user):
         float(user.get("email_expires") or 0),
         float(user.get("email_sent") or 0),
         float(user.get("recover_sent") or 0),
+        str(user.get("ip") or "")[:64],
     )
 
 
@@ -429,14 +439,16 @@ def _user_from_row(row):
         user["email_sent"] = float(row[18])
     if row[19]:
         user["recover_sent"] = float(row[19])
+    if len(row) > 20 and row[20]:
+        user["ip"] = row[20]
     return row[0], user
 
 
 _USER_SQL = """
 INSERT INTO account (
     name_key, name, salt, pass_hash, nickname, avatar, email, coins, stake, checkin, created,
-    is_bot, invited_by, tron, blocked, email_pending, email_code, email_expires, email_sent, recover_sent
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    is_bot, invited_by, tron, blocked, email_pending, email_code, email_expires, email_sent, recover_sent, ip
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -452,7 +464,7 @@ def load_users(legacy=None):
             cur.execute(
                 """
                 SELECT name_key, name, salt, pass_hash, nickname, avatar, email, coins, stake, checkin, created,
-                       is_bot, invited_by, tron, blocked, email_pending, email_code, email_expires, email_sent, recover_sent
+                       is_bot, invited_by, tron, blocked, email_pending, email_code, email_expires, email_sent, recover_sent, ip
                 FROM account
                 """
             )
@@ -903,6 +915,7 @@ def set_coins(name_key, coins):
 _ROW_COLUMNS = (
     "name_key", "name", "salt", "pass_hash", "nickname", "avatar", "email", "coins", "stake", "checkin", "created",
     "is_bot", "invited_by", "tron", "blocked", "email_pending", "email_code", "email_expires", "email_sent", "recover_sent",
+    "ip",
 )
 
 _FIELD_COLUMN = {
@@ -925,6 +938,7 @@ _FIELD_COLUMN = {
     "email_expires": "email_expires",
     "email_sent": "email_sent",
     "recover_sent": "recover_sent",
+    "ip": "ip",
 }
 
 
@@ -934,6 +948,19 @@ def insert_user(key, user):
         with conn.cursor() as cur:
             cur.execute(_USER_SQL, _user_row(key, user))
         conn.commit()
+
+
+def delete_user(name_key):
+    name_key = str(name_key or "").strip().lower()
+    if not name_key:
+        return False
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM account WHERE name_key=%s AND is_bot=0", (name_key,))
+            changed = cur.rowcount
+        conn.commit()
+    return changed > 0
 
 
 def _field_params(key, user, fields):

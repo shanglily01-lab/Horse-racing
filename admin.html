@@ -264,12 +264,13 @@
           <div class="stat"><span>金币合计</span><b>${coins}</b></div>
         </div>
         <div class="panel"><table>
-          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>状态</th></tr></thead>
+          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>状态</th></tr></thead>
           <tbody>${users.map((user) => `<tr>
             <td>${esc(user.name)}</td><td>${esc(user.nickname || "—")}</td><td>${esc(user.email || "—")}</td>
             <td>${user.coins}</td><td>${esc(user.invitedBy || "—")}</td><td>${user.invites}</td><td>${esc(user.checkin || "—")}</td>
+            <td>${esc(user.ip || "—")}</td>
             <td>${user.blocked ? '<span class="tag no">停用</span>' : '<span class="tag ok">正常</span>'}</td>
-          </tr>`).join("") || `<tr><td colspan="8">还没有注册用户</td></tr>`}
+          </tr>`).join("") || `<tr><td colspan="9">还没有注册用户</td></tr>`}
           </tbody>
         </table></div>`;
     }
@@ -319,15 +320,18 @@
           <p>波场地址 <b>${esc(user.tron || "未保存")}</b></p>
           <p>邀请人 <b>${esc(user.invitedBy || "—")}</b> · 已邀请 <b>${user.invites}</b> 人</p>
           <p>最近签到 <b>${esc(user.checkin || "—")}</b></p>
+          <p>注册IP <b>${esc(user.ip || "—")}</b></p>
+          <p>注册时间 <b>${esc(when(user.created))}</b></p>
           <p>状态 <b>${user.blocked ? "停用" : "正常"}</b></p>
         </div>
         <div class="row" style="margin-top:16px">
           <label>金币<input id="coins" inputmode="numeric" value="${user.coins}"></label>
           <button type="button" class="gold" id="save-coins">保存金币</button>
           <button type="button" class="${user.blocked ? "ghost" : "bad"}" id="toggle-block">${user.blocked ? "启用" : "停用"}</button>
+          <button type="button" class="bad" id="delete-user">删除用户</button>
         </div>
         <p class="error" id="manage-error"></p>
-        <p class="note">停用后不能登录。如果这个人正在桌上，钱包会立刻和账号分开。</p>`;
+        <p class="note">停用后不能登录。删除后账号立刻消失，这个名字可以再注册。</p>`;
       box.querySelector("#save-coins").addEventListener("click", async () => {
         const coins = Number(box.querySelector("#coins").value);
         const payload = await api("/api/admin/user", { name: user.name, coins });
@@ -340,6 +344,16 @@
         const payload = await api("/api/admin/user", { name: user.name, blocked: next });
         box.querySelector("#manage-error").textContent = payload.ok ? "已更新" : (payload.message || "没更新");
         if (payload.ok) await refreshManage(root);
+      });
+      box.querySelector("#delete-user").addEventListener("click", async () => {
+        if (!window.confirm(`删除 ${user.name}？删除后不能恢复。`)) return;
+        const payload = await api("/api/admin/user/delete", { name: user.name });
+        if (!payload.ok) {
+          box.querySelector("#manage-error").textContent = payload.message || "没删除";
+          return;
+        }
+        picked = "";
+        await refreshManage(root);
       });
     }
     async function refreshManage(root) {

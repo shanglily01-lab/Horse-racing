@@ -8,7 +8,7 @@ const TEXT = {
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
     changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
     remember: "Remember password",
-    logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND", joinTg: "JOIN TG",
+    logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND", joinTg: "JOIN TG", guide: "GUIDE",
     deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
     inviteCode: "INVITE CODE (OPTIONAL)", inviteBlank: "Leave blank if you have no code",
     inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
@@ -53,7 +53,7 @@ const TEXT = {
     nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
     changePassword: "修改密码", currentPassword: "当前密码", newPassword: "新密码", confirmPassword: "再输入一次",
     remember: "记住密码",
-    logout: "登出", language: "语言", sound: "音效", joinTg: "加入TG群",
+    logout: "登出", language: "语言", sound: "音效", joinTg: "加入TG群", guide: "游戏指导",
     deposit: "充值", withdraw: "提现", invite: "邀请好友", checkin: "每日签到", rules: "玩法规则", close: "关闭",
     inviteCode: "邀请码（选填）", inviteBlank: "没有邀请码可以不填",
     inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
@@ -277,13 +277,29 @@ function rememberUser(name) {
   if (value) localStorage.setItem("horse-known", value);
 }
 
+function unregisteredGuest() {
+  return !clientToken() && !localStorage.getItem("horse-known");
+}
+
+function loggedIn() {
+  return Boolean(clientToken()) || !document.querySelector("#auth-user").hidden;
+}
+
+function paintGuideButton() {
+  const button = document.querySelector("#guide-btn");
+  if (!button) return;
+  button.hidden = loggedIn();
+  if (button.hidden) closeGuide();
+}
+
 function paintGuestEntry() {
   const button = document.querySelector("#login");
   if (!button) return;
-  const register = !localStorage.getItem("horse-known") && !clientToken();
+  const register = unregisteredGuest();
   button.dataset.i18n = register ? "register" : "login";
   button.dataset.mode = register ? "register" : "login";
   button.textContent = t(register ? "register" : "login");
+  paintGuideButton();
 }
 
 function clientId() {
@@ -1349,6 +1365,7 @@ function showUser(next) {
   stake = profile && profile.stake ? profile.stake : 5;
   document.querySelector("#auth-guest").hidden = Boolean(name);
   document.querySelector("#auth-user").hidden = !name;
+  paintGuideButton();
   document.querySelector("#user-name").textContent = name;
   document.querySelector("#avatar").setAttribute("aria-label", name || "Account");
   paintAvatar(profile && profile.avatar);
@@ -1438,6 +1455,7 @@ function kickAside(payload, token) {
     closeProfile();
     closeBonus();
     closeRules();
+    closeGuide();
     closeAuth();
     showUser("");
     document.querySelector("#kick-mask").hidden = false;
@@ -1495,6 +1513,7 @@ function logout() {
   closeProfile();
   closeBonus();
   closeRules();
+  closeGuide();
   showUser("");
   paintGuestEntry();
   authPost("/api/logout", { token });
@@ -1767,6 +1786,36 @@ const RULE_ROWS = [
   ["1000", "1", "0.1%"],
 ];
 const rulesMask = document.querySelector("#rules-mask");
+const guideMask = document.querySelector("#guide-mask");
+const guideGif = document.querySelector("#guide-gif");
+
+function guideGifSrc() {
+  return lang === "zh" ? "assets/nav-guide.gif" : "assets/nav-guide-en.gif";
+}
+
+function paintGuideGif() {
+  const src = guideGifSrc();
+  guideGif.alt = t("guide");
+  if (guideGif.getAttribute("src") !== src) guideGif.src = src;
+}
+
+function openGuide() {
+  if (loggedIn()) return;
+  paintGuideGif();
+  guideGif.src = guideGifSrc();
+  guideMask.hidden = false;
+}
+
+function closeGuide() {
+  if (!guideMask) return;
+  guideMask.hidden = true;
+}
+
+document.querySelector("#guide-btn").addEventListener("click", openGuide);
+document.querySelector("#guide-close").addEventListener("click", closeGuide);
+guideMask.addEventListener("click", (event) => {
+  if (event.target === guideMask) closeGuide();
+});
 
 function paintRules() {
   document.querySelector("#rules-title").textContent = t("rulesTitle");
@@ -1899,6 +1948,7 @@ function applyLang() {
   }
   if (!bonusMask.hidden) openBonus(bonusKind);
   if (!rulesMask.hidden) paintRules();
+  if (!guideMask.hidden) paintGuideGif();
   if (state) {
     calloutEl.dataset.mode = "";
     lastSig = "";

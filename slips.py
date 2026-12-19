@@ -20,6 +20,14 @@ def set_coins(key, coins):
             slip["medals"] = max(0, int(coins))
 
 
+def forget(key):
+    key = str(key or "").strip().lower()
+    if not key:
+        return
+    with _lock:
+        _rows.pop(key, None)
+
+
 def medals(key):
     key = str(key or "").strip().lower()
     if not key:

@@ -166,7 +166,7 @@ class Handler(SimpleHTTPRequestHandler):
             if kicked:
                 return kicked
         if path == "/api/register":
-            message, token, name = accounts.register(body.get("name", ""), body.get("password", ""), body.get("invite", ""))
+            message, token, name = accounts.register(body.get("name", ""), body.get("password", ""), body.get("invite", ""), visits.client_ip(self))
             profile = accounts.activate(token) if not message else None
         elif path == "/api/login":
             message, token, name = accounts.login(body.get("name", ""), body.get("password", ""))
@@ -289,6 +289,9 @@ class Handler(SimpleHTTPRequestHandler):
                 slips.set_coins(name, changed)
                 accounts.remember_coins(changed)
             return {"ok": message == "", "message": message, "row": row}
+        if path == "/api/admin/user/delete":
+            message = accounts.admin_delete_user(body.get("name", ""))
+            return {"ok": message == "", "message": message}
         if path == "/api/admin/deposits":
             return {"ok": True, "message": "", "rows": accounts.admin_orders()}
         if path == "/api/admin/deposit":

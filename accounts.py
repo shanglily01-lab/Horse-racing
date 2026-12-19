@@ -66,10 +66,11 @@ def _check_password(password):
     return ""
 
 
-def register(name, password, invite=""):
+def register(name, password, invite="", ip=""):
     name = str(name or "").strip()
     password = str(password or "")
     invite = str(invite or "").strip()
+    ip = str(ip or "").strip()[:64]
     message = _check_name(name) or _check_password(password)
     if message:
         return message, "", ""
@@ -93,6 +94,7 @@ def register(name, password, invite=""):
             "stake": 5,
             "checkin": "",
             "created": int(time.time()),
+            "ip": ip,
         }
         if host is not None:
             _ready(host)
@@ -636,6 +638,7 @@ def _staff(user, invites):
         "checkin": user.get("checkin") or "",
         "blocked": bool(user.get("blocked")),
         "created": int(user.get("created") or 0),
+        "ip": user.get("ip") or "",
     }
 
 
@@ -900,6 +903,27 @@ def admin_update_user(name, coins=None, blocked=None, live=None):
             _touch(key, user, tuple(fields))
         counts = _invite_counts(users)
         return "", _staff(user, counts.get(key, 0)), changed, kick
+
+
+def admin_delete_user(name):
+    global _active_key, _wallet_ready, _saved_coins
+    key = str(name or "").strip().lower()
+    if not key:
+        return "没有这个用户"
+    with _lock:
+        users = _load()
+        user = users.get(key)
+        if user is None or user.get("bot"):
+            return "没有这个用户"
+        if not db.delete_user(key):
+            return "没有这个用户"
+        _drop_sessions(user["name"])
+        if _active_key == key:
+            _active_key = ""
+            _wallet_ready = False
+            _saved_coins = None
+    slips.forget(key)
+    return ""
 
 
 def admin_orders():

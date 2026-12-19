@@ -20,6 +20,7 @@ PHOTO = ROOT / "assets" / "races"
 KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 SITE = "https://jphorseracing.xyz/"
 APP = "https://t.me/jphorsebot/jphorseracing"
+GROUP = "https://t.me/horseracingdis"
 CAPTION_LIMIT = 1024
 
 _sent = set()
@@ -152,6 +153,7 @@ def _footer():
     return (
         f'\n\n▶ <a href="{SITE}">jphorseracing.xyz</a>'
         f'\n▶ <a href="{APP}">t.me/jphorsebot/jphorseracing</a>'
+        f'\n▶ 加入群讨论 <a href="{GROUP}">@horseracingdis</a>'
     )
 
 
@@ -160,6 +162,7 @@ def _play_button():
         "inline_keyboard": [
             [{"text": "▶ Play now", "url": SITE}],
             [{"text": "▶ Open in Telegram", "url": APP}],
+            [{"text": "加入群讨论 @horseracingdis", "url": GROUP}],
         ],
     })
 
