@@ -586,10 +586,8 @@ function playCoinFly(amount) {
   coinFlyEl.innerHTML = coins.join("");
   coinFlyEl.hidden = false;
   if (soundOn) {
-    for (let i = 0; i < count; i += 1) {
-      const delay = (i / Math.max(count - 1, 1)) * 0.55;
-      coinHitTimers.push(window.setTimeout(playCoinHit, (delay + 1.05) * 1000));
-    }
+    coinHitTimers.push(window.setTimeout(playCoinHit, 1050));
+    coinHitTimers.push(window.setTimeout(playCoinHit, 1600));
   }
   coinTimer = window.setTimeout(() => {
     coinFlyEl.hidden = true;
@@ -1890,10 +1888,6 @@ userMenu.addEventListener("click", (event) => {
   }
   if (button.id === "menu-invite" || button.id === "menu-checkin") {
     openBonus(button.id === "menu-invite" ? "invite" : "checkin");
-    return;
-  }
-  if (button.id === "menu-rules") {
-    openRules();
     return;
   }
   if (button.id === "menu-logout") {
