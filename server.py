@@ -9,6 +9,7 @@ import accounts
 import ads
 import bots
 import db
+import engine
 import pay
 import rooms
 import slips
@@ -356,6 +357,17 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": message == "", "message": message}
         if path == "/api/admin/online":
             return {"ok": True, "message": "", **rooms.FLOOR.snapshot()}
+        if path == "/api/admin/odds":
+            action = str(body.get("action") or "")
+            if action == "save":
+                message = engine.set_tunable(body.get("tickets"))
+                if message:
+                    return {"ok": False, "message": message}
+            elif action == "reset":
+                engine.reset_tunable()
+            elif action:
+                return {"ok": False, "message": "这个操作不允许"}
+            return {"ok": True, "message": "", **engine.odds_admin()}
         if path == "/api/admin/ads":
             return {"ok": True, "message": "", "rows": ads.admin_rows()}
         if path == "/api/admin/ad":

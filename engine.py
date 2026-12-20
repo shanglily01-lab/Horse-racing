@@ -41,6 +41,13 @@ assert sum(count for _odds, count in TICKETS) == 1000
 assert len(ODDS) == len(CODES) == 15
 assert len(set(ODDS)) == 15
 
+TUNABLE = (3, 4, 5, 8, 10, 20)
+SYSTEM = {odds: count for odds, count in TICKETS}
+POOL = sum(SYSTEM[odds] for odds in TUNABLE)
+_weight_lock = threading.Lock()
+_custom = None
+_weights_ready = False
+
 # Frames in the shipped race films. Playback is 130ms a frame.
 FILM_FRAMES = {
     "1-2": 201, "1-3": 198, "1-4": 201, "1-5": 199, "1-6": 200,
@@ -107,15 +114,109 @@ def save_recent(rows):
         _recent_worker.start()
 
 
+def _clean_weights(found):
+    if not isinstance(found, dict) or set(found) != set(TUNABLE):
+        return None
+    cleaned = {}
+    for odds in TUNABLE:
+        try:
+            tickets = int(found[odds])
+        except (TypeError, ValueError):
+            return None
+        if tickets < 1:
+            return None
+        cleaned[odds] = tickets
+    if sum(cleaned.values()) != POOL:
+        return None
+    return cleaned
+
+
+def _load_weights():
+    global _custom, _weights_ready
+    with _weight_lock:
+        if _weights_ready:
+            return _custom
+        try:
+            found = db.load_odds_weights()
+        except Exception:
+            found = {}
+        _custom = _clean_weights(found)
+        _weights_ready = True
+        return _custom
+
+
+def active_tickets():
+    custom = _load_weights()
+    rows = []
+    for odds, count in TICKETS:
+        if custom is not None and odds in custom:
+            rows.append((odds, custom[odds]))
+        else:
+            rows.append((odds, count))
+    return rows
+
+
+def odds_admin():
+    custom = _load_weights()
+    rows = []
+    for odds, system in TICKETS:
+        tickets = custom[odds] if custom is not None and odds in custom else system
+        rows.append({
+            "odds": odds,
+            "system": system,
+            "tickets": tickets,
+            "tunable": odds in TUNABLE,
+            "percent": f"{tickets / 10:.1f}%",
+        })
+    return {
+        "pool": POOL,
+        "total": 1000,
+        "custom": custom is not None,
+        "rows": rows,
+    }
+
+
+def set_tunable(raw):
+    if not isinstance(raw, dict):
+        return "请填写 3、4、5、8、10、20 的张数"
+    found = {}
+    for odds in TUNABLE:
+        value = raw.get(str(odds), raw.get(odds))
+        try:
+            tickets = int(value)
+        except (TypeError, ValueError):
+            return "张数要是整数"
+        if tickets < 1 or tickets > POOL:
+            return "每一项至少 1 张"
+        found[odds] = tickets
+    if sum(found.values()) != POOL:
+        return f"3、4、5、8、10、20 加起来必须是 {POOL} 张"
+    db.save_odds_weights([(odds, found[odds]) for odds in TUNABLE])
+    global _custom, _weights_ready
+    with _weight_lock:
+        _custom = found
+        _weights_ready = True
+    return ""
+
+
+def reset_tunable():
+    db.save_odds_weights([])
+    global _custom, _weights_ready
+    with _weight_lock:
+        _custom = None
+        _weights_ready = True
+
+
 def draw_odds():
     """Pick the winning odds. Low odds come up more often."""
     ticket = random.randrange(1000)
     covered = 0
-    for odds, count in TICKETS:
+    rows = active_tickets()
+    for odds, count in rows:
         covered += count
         if ticket < covered:
             return odds
-    return TICKETS[-1][0]
+    return rows[-1][0]
 
 
 def fresh_board():
@@ -289,6 +390,7 @@ class Table:
                 for code, odds in zip(CODES, self.board)
             ],
             "recent": list(self.recent),
+            "tickets": [[odds, count] for odds, count in active_tickets()],
             "seats": [
                 {"id": seat["id"], "medals": seat["medals"], "bets": dict(seat["bets"])}
                 for seat in self.seats

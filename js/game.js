@@ -1964,7 +1964,11 @@ guideMask.addEventListener("click", (event) => {
 
 function paintRules() {
   document.querySelector("#rules-title").textContent = t("rulesTitle");
-  const rows = RULE_ROWS.map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
+  const live = state && Array.isArray(state.tickets) ? state.tickets : null;
+  const source = live
+    ? live.map((row) => [String(row[0]), String(row[1]), `${(Number(row[1]) / 10).toFixed(1)}%`])
+    : RULE_ROWS;
+  const rows = source.map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
   document.querySelector("#rules-body").innerHTML = `
     <p>${t("rulesPlay")}</p>
     <p>${t("rulesDraw")}</p>

@@ -154,6 +154,12 @@ SCHEMA = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS ads_slot ON ads (slot, enabled, sort_no)",
+    """
+    CREATE TABLE IF NOT EXISTS odds_weight (
+        odds INT NOT NULL PRIMARY KEY,
+        tickets INT NOT NULL
+    )
+    """,
 )
 
 
@@ -312,6 +318,7 @@ _COPY_TABLES = (
     "geo_cache",
     "bet_history",
     "coin_ledger",
+    "odds_weight",
 )
 
 
@@ -1526,3 +1533,26 @@ def recent_for(user_name, limit=10):
             ]
         conn.commit()
     return rows
+
+
+def load_odds_weights():
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT odds, tickets FROM odds_weight")
+            found = {int(row[0]): int(row[1]) for row in cur.fetchall()}
+        conn.commit()
+    return found
+
+
+def save_odds_weights(rows):
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM odds_weight")
+            if rows:
+                cur.executemany(
+                    "INSERT INTO odds_weight (odds, tickets) VALUES (%s, %s)",
+                    [(int(odds), int(tickets)) for odds, tickets in rows],
+                )
+        conn.commit()
