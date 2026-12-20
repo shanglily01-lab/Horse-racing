@@ -140,6 +140,7 @@
       <h1>赛马后台</h1>
       <nav>
         <button type="button" data-view="users">注册用户</button>
+        <button type="button" data-view="coins">金币流水</button>
         <button type="button" data-view="manage">管理用户</button>
         <button type="button" data-view="deposits">用户充值</button>
         <button type="button" data-view="payouts">提现</button>
@@ -177,7 +178,7 @@
   </div>
   <script>
     const KEY = "horse-admin";
-    const TITLES = { users: "注册用户", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", odds: "倍率概率", data: "数据管理" };
+    const TITLES = { users: "注册用户", coins: "金币流水", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", odds: "倍率概率", data: "数据管理" };
     const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
     let token = sessionStorage.getItem(KEY) || "";
     let view = "users";
@@ -276,6 +277,7 @@
       const root = document.querySelector("#view");
       root.innerHTML = "";
       if (next === "users") await paintUsers(root);
+      else if (next === "coins") await paintCoins(root);
       else if (next === "manage") await paintManage(root);
       else if (next === "deposits") await paintDeposits(root);
       else if (next === "payouts") await paintPayouts(root);
@@ -297,24 +299,62 @@
           <div class="stat"><span>停用</span><b>${blocked}</b></div>
           <div class="stat"><span>金币合计</span><b>${coins}</b></div>
         </div>
-        <p class="note">点击用户，查看这个账号的金币变化。</p>
+        <p class="note">点账号或「流水」，查看这个用户的金币变化。</p>
+        <div class="panel coin-log" id="coin-log" hidden></div>
         <div class="panel"><table>
-          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>状态</th></tr></thead>
+          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>状态</th><th></th></tr></thead>
           <tbody>${users.map((user) => `<tr class="user-row${user.name === picked ? " pick" : ""}" data-name="${esc(user.name)}">
             <td>${esc(user.name)}</td><td>${esc(user.nickname || "—")}</td><td>${esc(user.email || "—")}</td>
             <td>${user.coins}</td><td>${esc(user.invitedBy || "—")}</td><td>${user.invites}</td><td>${esc(user.checkin || "—")}</td>
             <td>${esc(user.ip || "—")}</td>
             <td>${user.blocked ? '<span class="tag no">停用</span>' : '<span class="tag ok">正常</span>'}</td>
-          </tr>`).join("") || `<tr><td colspan="9">还没有注册用户</td></tr>`}
+            <td><button type="button" class="ghost" data-log="${esc(user.name)}">流水</button></td>
+          </tr>`).join("") || `<tr><td colspan="10">还没有注册用户</td></tr>`}
           </tbody>
-        </table></div>
-        <div class="panel coin-log" id="coin-log" hidden></div>`;
+        </table></div>`;
+      const openLog = async (name) => {
+        picked = name;
+        await paintUsers(root);
+      };
       root.querySelectorAll("tr.user-row").forEach((row) => {
-        row.addEventListener("click", async () => {
-          picked = row.dataset.name;
-          await paintUsers(root);
+        row.addEventListener("click", () => openLog(row.dataset.name));
+      });
+      root.querySelectorAll("[data-log]").forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openLog(button.dataset.log);
         });
       });
+      if (picked) await paintUserCoins(root, picked);
+    }
+    async function paintCoins(root) {
+      await loadUsers();
+      if (!users.some((user) => user.name === picked)) picked = users[0] ? users[0].name : "";
+      root.innerHTML = `
+        <div class="split">
+          <div class="panel">
+            <input id="find" placeholder="搜索账号或昵称">
+            <div class="people" id="people"></div>
+          </div>
+          <div class="panel coin-log" id="coin-log"><p class="note">选一个用户，查看金币变化。</p></div>
+        </div>`;
+      const find = root.querySelector("#find");
+      const draw = () => {
+        const text = find.value.trim().toLowerCase();
+        const list = users.filter((user) => !text || user.name.toLowerCase().includes(text) || (user.nickname || "").toLowerCase().includes(text));
+        root.querySelector("#people").innerHTML = list.map((user) =>
+          `<button type="button" data-name="${esc(user.name)}" class="${user.name === picked ? "on" : ""}">${esc(user.name)} · ${user.coins}</button>`
+        ).join("") || `<p class="note">没有匹配的用户</p>`;
+        root.querySelectorAll("#people button").forEach((button) => {
+          button.addEventListener("click", async () => {
+            picked = button.dataset.name;
+            draw();
+            await paintUserCoins(root, picked);
+          });
+        });
+      };
+      find.addEventListener("input", draw);
+      draw();
       if (picked) await paintUserCoins(root, picked);
     }
     async function paintUserCoins(root, name) {
@@ -326,6 +366,7 @@
         <h2>${esc(name)} 的金币变化</h2>
         <p class="note">当前实际金币 <b>${payload.coins}</b></p>
         ${payload.message ? `<p class="error">${esc(payload.message)}</p>` : coinLogTable(payload.rows)}`;
+      box.scrollIntoView({ block: "nearest" });
     }
 
     async function paintManage(root) {
