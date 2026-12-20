@@ -197,7 +197,7 @@
       if (!ts) return "—";
       const date = new Date(ts * 1000);
       const p = (n) => String(n).padStart(2, "0");
-      return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
+      return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
     }
     function channel(id) { return CHANNELS[id] || id || "—"; }
     function tag(status) {
@@ -217,13 +217,86 @@
       const text = n > 0 ? `+${n}` : String(n);
       return `<span class="${n > 0 ? "plus" : "minus"}">${text}</span>`;
     }
+    function raceNo(note) {
+      const match = String(note || "").match(/第(\d+)场/);
+      return match ? match[1] : "";
+    }
+    function tapBet(note) {
+      const match = String(note || "").match(/^第(\d+)场 (\d-\d) (\d+)倍$/);
+      return match ? { round: match[1], code: match[2], odds: match[3] } : null;
+    }
+    function packRace(round, group) {
+      const bets = group.filter((row) => row.kind === "bet");
+      const wins = group.filter((row) => row.kind === "win");
+      const stake = bets.reduce((sum, row) => sum + Math.abs(Number(row.delta) || 0), 0);
+      const won = wins.reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
+      const cells = {};
+      const extras = [];
+      bets.forEach((row) => {
+        const tap = tapBet(row.note);
+        if (!tap) {
+          extras.push(row.note || "");
+          return;
+        }
+        const key = `${tap.code} ${tap.odds}倍`;
+        cells[key] = (cells[key] || 0) + Math.abs(Number(row.delta) || 0);
+      });
+      const parts = Object.keys(cells).map((key) => `${key} ${cells[key]}`);
+      let note = extras.filter(Boolean)[0] || `第${round}场`;
+      if (parts.length) note = `第${round}场 ${parts.join("、")}`;
+      if (wins[0] && wins[0].note) note += `；${String(wins[0].note).replace(/^第\d+场\s*/, "")}`;
+      return {
+        time: group[0].time,
+        kind: won > 0 ? "win" : "bet",
+        stake: bets.length ? stake : "",
+        won: wins.length || bets.length ? won : "",
+        delta: wins.length || bets.length ? won - stake : group[0].delta,
+        balance: group[0].balance,
+        note,
+      };
+    }
+    function groupedCoinRows(rows) {
+      const list = rows || [];
+      const out = [];
+      let i = 0;
+      while (i < list.length) {
+        const row = list[i];
+        const round = raceNo(row.note);
+        if ((row.kind === "bet" || row.kind === "win") && round) {
+          const group = [];
+          while (i < list.length && (list[i].kind === "bet" || list[i].kind === "win") && raceNo(list[i].note) === round) {
+            group.push(list[i]);
+            i += 1;
+          }
+          out.push(packRace(round, group));
+        } else {
+          out.push({
+            time: row.time,
+            kind: row.kind,
+            stake: "",
+            won: "",
+            delta: row.delta,
+            balance: row.balance,
+            note: row.note,
+          });
+          i += 1;
+        }
+      }
+      return out;
+    }
+    function coinAmount(value) {
+      return value === "" || value === undefined || value === null ? "—" : String(value);
+    }
     function coinLogTable(rows) {
+      const packed = groupedCoinRows(rows);
       return `<table>
-        <thead><tr><th>时间</th><th>类型</th><th>变化</th><th>余额</th><th>说明</th></tr></thead>
-        <tbody>${(rows || []).map((row) => `<tr>
-          <td>${when(row.time)}</td><td>${esc(coinKind(row.kind))}</td><td>${coinDelta(row.delta)}</td>
+        <thead><tr><th>时间</th><th>类型</th><th>下注</th><th>赢</th><th>变化</th><th>余额</th><th>说明</th></tr></thead>
+        <tbody>${packed.map((row) => `<tr>
+          <td>${when(row.time)}</td><td>${esc(coinKind(row.kind))}</td>
+          <td>${coinAmount(row.stake)}</td><td>${coinAmount(row.won)}</td>
+          <td>${coinDelta(row.delta)}</td>
           <td>${row.balance}</td><td>${esc(row.note || "—")}</td>
-        </tr>`).join("") || `<tr><td colspan="5">还没有金币变化</td></tr>`}</tbody>
+        </tr>`).join("") || `<tr><td colspan="7">还没有金币变化</td></tr>`}</tbody>
       </table>`;
     }
     async function loadCoinLog(name) {
@@ -346,7 +419,7 @@
       box.hidden = false;
       box.innerHTML = `
         <h2>${esc(name)} 的金币变化</h2>
-        <p class="note">当前实际金币 <b>${payload.coins}</b></p>
+        <p class="note">当前实际金币 <b>${payload.coins}</b>。同一场的多次点击会合在一行，并显示这场下注多少、赢多少。</p>
         ${payload.message ? `<p class="error">${esc(payload.message)}</p>` : coinLogTable(payload.rows)}`;
       box.scrollIntoView({ block: "nearest" });
     }
@@ -437,7 +510,7 @@
       const log = await loadCoinLog(user.name);
       const coinsBox = box.querySelector("#manage-coins");
       if (coinsBox) {
-        coinsBox.innerHTML = `<h2>金币变化</h2><p class="note">当前实际金币 <b>${log.coins}</b></p>${coinLogTable(log.rows)}`;
+        coinsBox.innerHTML = `<h2>金币变化</h2><p class="note">当前实际金币 <b>${log.coins}</b>。同一场的多次点击会合在一行，并显示这场下注多少、赢多少。</p>${coinLogTable(log.rows)}`;
       }
     }
     async function refreshManage(root) {

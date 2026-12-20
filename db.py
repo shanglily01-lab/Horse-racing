@@ -960,7 +960,7 @@ def log_coins(user_name, kind, delta, balance, note=""):
         conn.commit()
 
 
-def coin_log(user_name, limit=300):
+def coin_log(user_name, limit=500):
     user_name = str(user_name or "").strip().lower()
     if not user_name:
         return []
