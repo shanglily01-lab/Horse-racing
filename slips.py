@@ -3,6 +3,7 @@
 import threading
 
 import db
+import engine
 import telegram
 from engine import CELL_CAP, CODES
 
@@ -47,6 +48,13 @@ def bet(key, code, amount, table, table_id):
         return "Betting is closed"
     if code not in CODES or type(amount) is not int or not 1 <= amount <= CELL_CAP:
         return "That bet is not allowed"
+    odds = 0
+    for cell in payload.get("board") or []:
+        if str(cell.get("code") or "") == code:
+            odds = int(cell.get("odds") or 0)
+            break
+    if engine.trial_on() and odds > 20:
+        return "Trial only opens 3 to 20"
     if not key or key.startswith("guest:"):
         return "Log in to get coins"
     with _lock:
@@ -63,11 +71,6 @@ def bet(key, code, amount, table, table_id):
         slip["bets"][code] = have + cost
         medals_now = slip["medals"]
     _store(key, medals_now)
-    odds = 0
-    for cell in payload.get("board") or []:
-        if str(cell.get("code") or "") == code:
-            odds = int(cell.get("odds") or 0)
-            break
     db.log_coins(key, "bet", -cost, medals_now, f"第{payload.get('round') or 0}场 {code} {odds}倍")
     return ""
 

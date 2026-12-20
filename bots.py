@@ -105,7 +105,9 @@ def _deal(table, payload, slot, roster=None):
             if other["stake"] != chosen[0]["stake"]:
                 chosen[-1] = other
                 break
-    code_by_odds = {cell["odds"]: cell["code"] for cell in payload["board"]}
+    codes_by_odds = {}
+    for cell in payload["board"]:
+        codes_by_odds.setdefault(cell["odds"], []).append(cell["code"])
     seated = {}
     for seat_id, bot in enumerate(chosen, start=2):
         coins = bot["coins"]
@@ -113,9 +115,10 @@ def _deal(table, payload, slot, roster=None):
         count = random.randint(3, min(6, coins // 5))
         left = coins
         for odds in _pick_odds(count):
-            code = code_by_odds.get(odds)
-            if not code or left < 5:
+            codes = codes_by_odds.get(odds) or []
+            if not codes or left < 5:
                 continue
+            code = random.choice(codes)
             amount = random.choice((5, 10))
             if amount > left:
                 amount = 5
