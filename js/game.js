@@ -63,6 +63,7 @@ const TEXT = {
     rulesTitle: "HOW TO PLAY",
     rulesPlay: "Six horses. You bet a quinella: two horses, either order. The cell shows the smaller number first, such as 1-6.",
     rulesDraw: "Each race has 15 cells and 15 fixed odds, one odds on each cell. The places are shuffled every race. After betting closes, one of {total} tickets is drawn. The cell showing that odds wins. The chance belongs to the odds, not to a fixed pair of horses.",
+    rulesZero: "An odds with 0 tickets can still appear on a cell, but it will not be drawn.",
     rulesPay: "A hit pays the coins on that cell times the odds. A miss pays 0 on that cell. One cell holds at most {cap} coins.",
     rulesHeadOdds: "ODDS", rulesHeadTickets: "TICKETS", rulesHeadChance: "CHANCE",
   },
@@ -129,6 +130,7 @@ const TEXT = {
     rulesTitle: "玩法规则",
     rulesPlay: "六匹马。买的是两匹马的连赢，不分先后。格子上小号在前，例如 1-6。",
     rulesDraw: "每局 15 个格子，15 个固定倍率各放一格，位置每局打乱。封盘后从 {total} 张签里抽一张，抽出的倍率所在的那一格获胜。概率跟的是倍率，不是固定马号。",
+    rulesZero: "张数为 0 的倍率仍可能出现在格子上，但不会开出。",
     rulesPay: "押中：这一格的下注金币 × 倍率。没押中：这一注赢得是 0。一格最多 {cap} 金币。",
     rulesHeadOdds: "倍率", rulesHeadTickets: "张数", rulesHeadChance: "概率",
   },
@@ -1982,6 +1984,7 @@ function paintRules() {
   document.querySelector("#rules-body").innerHTML = `
     <p>${t("rulesPlay")}</p>
     <p>${t("rulesDraw").replace("{total}", total)}</p>
+    ${live && live.some((row) => Number(row[1]) === 0) ? `<p>${t("rulesZero")}</p>` : ""}
     <p>${t("rulesPay").replace("{cap}", cellCap())}</p>
     <table>
       <thead><tr><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>

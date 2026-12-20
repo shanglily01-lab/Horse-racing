@@ -363,6 +363,8 @@ class Handler(SimpleHTTPRequestHandler):
                 message = engine.set_tunable(body.get("tickets"))
                 if message:
                     return {"ok": False, "message": message}
+            elif action == "trial":
+                engine.set_trial()
             elif action == "reset":
                 engine.reset_tunable()
             elif action:

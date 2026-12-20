@@ -769,13 +769,17 @@
       const rows = payload.rows || [];
       const pool = payload.pool || 9193;
       const total = payload.total || 10000;
+      const trial = !!payload.trial;
+      const modeText = trial ? "只开 3 到 20" : (payload.custom ? "已调整" : "系统默认");
       root.innerHTML = `
         <div class="stats">
           <div class="stat"><span>总签数</span><b>${total}</b></div>
           <div class="stat"><span>可调张数</span><b>${pool}</b></div>
-          <div class="stat"><span>当前</span><b>${payload.custom ? "已调整" : "系统默认"}</b></div>
+          <div class="stat"><span>当前</span><b>${modeText}</b></div>
         </div>
-        <p class="note">系统概率按 ${total} 张签计算。倍率不变。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。30 倍及以上保持系统张数。保存后，下一场封盘按新张数抽取。</p>
+        <p class="note">${trial
+          ? `现在只开 3、4、5、8、10、20。这六项加起来必须是 ${pool}。30 倍及以上张数是 0，格子上仍会显示，但不会中。保存后，下一场封盘按新张数抽取。`
+          : `系统概率按 ${total} 张签计算。倍率不变。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。30 倍及以上保持系统张数。保存后，下一场封盘按新张数抽取。`}</p>
         <p class="note" id="odds-sum"></p>
         <div class="panel"><table>
           <thead><tr><th>倍率</th><th>系统张数</th><th>系统概率</th><th>当前张数</th><th>当前概率</th><th>期望返还</th></tr></thead>
@@ -790,6 +794,7 @@
         </table></div>
         <div class="tools" style="margin-top:14px">
           <button type="button" class="gold" id="odds-save">保存</button>
+          <button type="button" class="ghost" id="odds-trial">只开 3 到 20</button>
           <button type="button" class="ghost" id="odds-reset">恢复系统概率</button>
         </div>
         <p class="error" id="odds-error"></p>`;
@@ -826,6 +831,20 @@
         await paintOdds(root);
         const saved = root.querySelector("#odds-error");
         saved.textContent = "已保存，刷新后也会保持这组张数";
+        saved.scrollIntoView({ block: "nearest" });
+      });
+      root.querySelector("#odds-trial").addEventListener("click", async () => {
+        if (!window.confirm("改成只中 3、4、5、8、10、20？30 倍及以上将不会开出。")) return;
+        const result = await api("/api/admin/odds", { action: "trial" });
+        if (!result.ok) {
+          const error = root.querySelector("#odds-error");
+          error.textContent = result.message || "没改成";
+          error.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        await paintOdds(root);
+        const saved = root.querySelector("#odds-error");
+        saved.textContent = "已改成只开 3 到 20，下一场封盘生效";
         saved.scrollIntoView({ block: "nearest" });
       });
       root.querySelector("#odds-reset").addEventListener("click", async () => {

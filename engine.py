@@ -47,6 +47,18 @@ assert all(odds * count <= MAX_RETURN for odds, count in TICKETS)
 TUNABLE = (3, 4, 5, 8, 10, 20)
 SYSTEM = {odds: count for odds, count in TICKETS}
 POOL = sum(SYSTEM[odds] for odds in TUNABLE)
+# Trial: only 3x-20x can win. High odds stay on the board with 0 tickets.
+TRIAL = {
+    3: 3150,
+    4: 2362,
+    5: 1890,
+    8: 1181,
+    10: 945,
+    20: 472,
+}
+assert sum(TRIAL.values()) == TICKET_TOTAL
+assert all(odds * TRIAL[odds] <= MAX_RETURN for odds in TUNABLE)
+HIGH = tuple(odds for odds, _count in TICKETS if odds not in TUNABLE)
 _weight_lock = threading.Lock()
 _custom = None
 _weights_ready = False
@@ -117,21 +129,51 @@ def save_recent(rows):
         _recent_worker.start()
 
 
-def _clean_weights(found):
-    if not isinstance(found, dict) or set(found) != set(TUNABLE):
-        return None
+def _read_tunable(found, pool):
     cleaned = {}
     for odds in TUNABLE:
         try:
             tickets = int(found[odds])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, KeyError):
             return None
         if tickets < 1 or odds * tickets > MAX_RETURN:
             return None
         cleaned[odds] = tickets
-    if sum(cleaned.values()) != POOL:
+    if sum(cleaned.values()) != pool:
         return None
     return cleaned
+
+
+def _clean_weights(found):
+    if not isinstance(found, dict) or not found:
+        return None
+    keys = set(found)
+    if keys == set(ODDS) or keys == set(TUNABLE) | set(HIGH):
+        cleaned = _read_tunable(found, TICKET_TOTAL)
+        if cleaned is None:
+            return None
+        for odds in HIGH:
+            try:
+                tickets = int(found[odds])
+            except (TypeError, ValueError, KeyError):
+                return None
+            if tickets != 0:
+                return None
+            cleaned[odds] = 0
+        return cleaned
+    if keys != set(TUNABLE):
+        return None
+    cleaned = _read_tunable(found, POOL)
+    if cleaned is None:
+        return None
+    for odds, count in TICKETS:
+        if odds not in cleaned:
+            cleaned[odds] = count
+    return cleaned
+
+
+def _is_trial(weights):
+    return weights is not None and all(weights[odds] == 0 for odds in HIGH)
 
 
 def _load_weights():
@@ -150,20 +192,17 @@ def _load_weights():
 
 def active_tickets():
     custom = _load_weights()
-    rows = []
-    for odds, count in TICKETS:
-        if custom is not None and odds in custom:
-            rows.append((odds, custom[odds]))
-        else:
-            rows.append((odds, count))
-    return rows
+    if custom is None:
+        return list(TICKETS)
+    return [(odds, custom[odds]) for odds, _count in TICKETS]
 
 
 def odds_admin():
     custom = _load_weights()
+    trial = _is_trial(custom)
     rows = []
     for odds, system in TICKETS:
-        tickets = custom[odds] if custom is not None and odds in custom else system
+        tickets = custom[odds] if custom is not None else system
         rows.append({
             "odds": odds,
             "system": system,
@@ -172,18 +211,31 @@ def odds_admin():
             "percent": f"{tickets / 100:.2f}%",
             "back": f"{tickets * odds / 100:.1f}%",
         })
+    mode = "trial" if trial else ("custom" if custom is not None else "system")
     return {
-        "pool": POOL,
+        "pool": TICKET_TOTAL if trial else POOL,
         "total": TICKET_TOTAL,
         "custom": custom is not None,
+        "trial": trial,
+        "mode": mode,
         "maxBack": MAX_RETURN / 100,
         "rows": rows,
     }
 
 
+def _store_weights(found):
+    db.save_odds_weights([(odds, found[odds]) for odds, _count in TICKETS if odds in found])
+    global _custom, _weights_ready
+    with _weight_lock:
+        _custom = found
+        _weights_ready = True
+
+
 def set_tunable(raw):
     if not isinstance(raw, dict):
         return "请填写 3、4、5、8、10、20 的张数"
+    trial = _is_trial(_load_weights())
+    pool = TICKET_TOTAL if trial else POOL
     found = {}
     for odds in TUNABLE:
         value = raw.get(str(odds), raw.get(odds))
@@ -191,18 +243,35 @@ def set_tunable(raw):
             tickets = int(value)
         except (TypeError, ValueError):
             return "张数要是整数"
-        if tickets < 1 or tickets > POOL:
+        if tickets < 1 or tickets > pool:
             return "每一项至少 1 张"
         if odds * tickets > MAX_RETURN:
             return f"{odds} 倍最多 {MAX_RETURN // odds} 张，再多庄家优势不够"
         found[odds] = tickets
-    if sum(found.values()) != POOL:
-        return f"3、4、5、8、10、20 加起来必须是 {POOL} 张"
+    if sum(found.values()) != pool:
+        return f"3、4、5、8、10、20 加起来必须是 {pool} 张"
+    if trial:
+        for odds in HIGH:
+            found[odds] = 0
+        _store_weights(found)
+        return ""
+    stored = dict(found)
+    for odds, count in TICKETS:
+        if odds not in stored:
+            stored[odds] = count
     db.save_odds_weights([(odds, found[odds]) for odds in TUNABLE])
     global _custom, _weights_ready
     with _weight_lock:
-        _custom = found
+        _custom = stored
         _weights_ready = True
+    return ""
+
+
+def set_trial():
+    found = dict(TRIAL)
+    for odds in HIGH:
+        found[odds] = 0
+    _store_weights(found)
     return ""
 
 
@@ -218,12 +287,15 @@ def draw_odds():
     """Pick the winning odds. Low odds come up more often."""
     ticket = random.randrange(TICKET_TOTAL)
     covered = 0
-    rows = active_tickets()
-    for odds, count in rows:
+    last = None
+    for odds, count in active_tickets():
+        if count <= 0:
+            continue
         covered += count
+        last = odds
         if ticket < covered:
             return odds
-    return rows[-1][0]
+    return last if last is not None else ODDS[0]
 
 
 def fresh_board():
