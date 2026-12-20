@@ -87,6 +87,7 @@
     .row button { flex: none; }
     table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
     th, td { padding: 10px 8px; border-bottom: 1px solid #243846; text-align: left; vertical-align: top; }
+    .users-table th, .users-table td { white-space: nowrap; }
     th { color: var(--muted); font-weight: 650; font-size: 12px; letter-spacing: 0.06em; }
     tr.pick { background: rgba(230, 180, 0, 0.08); }
     .plus { color: var(--ok); }
@@ -297,14 +298,14 @@
           <div class="stat"><span>停用</span><b>${blocked}</b></div>
           <div class="stat"><span>金币合计</span><b>${coins}</b></div>
         </div>
-        <div class="panel"><table>
-          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>状态</th></tr></thead>
+        <div class="panel" style="overflow-x:auto"><table class="users-table">
+          <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>国家区域</th><th>状态</th></tr></thead>
           <tbody>${users.map((user) => `<tr>
             <td>${esc(user.name)}</td><td>${esc(user.nickname || "—")}</td><td>${esc(user.email || "—")}</td>
             <td>${user.coins}</td><td>${esc(user.invitedBy || "—")}</td><td>${user.invites}</td><td>${esc(user.checkin || "—")}</td>
-            <td>${esc(user.ip || "—")}</td>
+            <td>${esc(user.ip || "—")}</td><td>${esc(user.region || "—")}</td>
             <td>${user.blocked ? '<span class="tag no">停用</span>' : '<span class="tag ok">正常</span>'}</td>
-          </tr>`).join("") || `<tr><td colspan="9">还没有注册用户</td></tr>`}
+          </tr>`).join("") || `<tr><td colspan="10">还没有注册用户</td></tr>`}
           </tbody>
         </table></div>`;
     }
@@ -397,6 +398,7 @@
           <p>邀请人 <b>${esc(user.invitedBy || "—")}</b> · 已邀请 <b>${user.invites}</b> 人</p>
           <p>最近签到 <b>${esc(user.checkin || "—")}</b></p>
           <p>注册IP <b>${esc(user.ip || "—")}</b></p>
+          <p>国家区域 <b>${esc(user.region || "—")}</b></p>
           <p>注册时间 <b>${esc(when(user.created))}</b></p>
           <p>状态 <b>${user.blocked ? "停用" : "正常"}</b></p>
         </div>

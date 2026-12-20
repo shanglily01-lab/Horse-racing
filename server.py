@@ -279,7 +279,10 @@ class Handler(SimpleHTTPRequestHandler):
             message = accounts.admin_set_password(token, body.get("old", ""), body.get("password", ""))
             return {"ok": message == "", "message": message}
         if path == "/api/admin/users":
-            return {"ok": True, "message": "", "rows": accounts.admin_users()}
+            rows = accounts.admin_users()
+            for row in rows:
+                row["region"] = visits.region_of(row.get("ip"))
+            return {"ok": True, "message": "", "rows": rows}
         if path == "/api/admin/user/coins":
             payload = accounts.admin_coin_log(body.get("name", ""))
             if payload is None:

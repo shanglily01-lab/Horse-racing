@@ -114,6 +114,13 @@ def _kind(ip):
     return "public"
 
 
+def region_of(ip):
+    ip = str(ip or "").strip()
+    if not ip:
+        return "—"
+    return _region(ip)
+
+
 def _region(ip):
     kind = _kind(ip)
     if kind == "local":
