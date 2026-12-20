@@ -41,7 +41,7 @@ ODDS = tuple(odds for odds, _count in TICKETS)
 assert sum(count for _odds, count in TICKETS) == 1000
 assert len(ODDS) == len(CODES) == 15
 assert len(set(ODDS)) == 15
-MAX_RETURN = 850
+MAX_RETURN = 950
 assert all(odds * count <= MAX_RETURN for odds, count in TICKETS)
 
 TUNABLE = (3, 4, 5, 8, 10, 20)
@@ -194,7 +194,7 @@ def set_tunable(raw):
         if tickets < 1 or tickets > POOL:
             return "每一项至少 1 张"
         if odds * tickets > MAX_RETURN:
-            return f"{odds} 倍最多 {MAX_RETURN // odds} 张，再多庄家会亏"
+            return f"{odds} 倍最多 {MAX_RETURN // odds} 张，再多庄家优势不够"
         found[odds] = tickets
     if sum(found.values()) != POOL:
         return f"3、4、5、8、10、20 加起来必须是 {POOL} 张"
