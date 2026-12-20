@@ -63,7 +63,12 @@ def bet(key, code, amount, table, table_id):
         slip["bets"][code] = have + cost
         medals_now = slip["medals"]
     _store(key, medals_now)
-    db.log_coins(key, "bet", -cost, medals_now, str(code))
+    odds = 0
+    for cell in payload.get("board") or []:
+        if str(cell.get("code") or "") == code:
+            odds = int(cell.get("odds") or 0)
+            break
+    db.log_coins(key, "bet", -cost, medals_now, f"第{payload.get('round') or 0}场 {code} {odds}倍")
     return ""
 
 
@@ -152,7 +157,8 @@ def _sync(payload, table_id):
             _store(key, medals_now)
             if key and not str(key).startswith("guest:"):
                 if gained > 0:
-                    db.log_coins(key, "win", gained, medals_now, f"{code} x{odds}")
+                    stake = int(bets.get(code, 0) or 0)
+                    db.log_coins(key, "win", gained, medals_now, f"第{round_no}场 中 {code}，{odds}倍，押中 {stake}")
                 db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
         except Exception:
             pass

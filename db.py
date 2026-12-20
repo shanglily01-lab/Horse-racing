@@ -278,6 +278,7 @@ def ensure():
             conn.commit()
         _import_mysql_if_empty()
         backfill_coin_ledger()
+        enrich_coin_ledger()
         _ready = True
 
 
@@ -994,6 +995,89 @@ def coin_log(user_name, limit=300):
     return rows
 
 
+def _placed_parts(bets_json):
+    try:
+        placed = json.loads(bets_json or "{}")
+    except (TypeError, ValueError):
+        placed = {}
+    parts = []
+    if isinstance(placed, dict):
+        for code, amount in placed.items():
+            try:
+                amount = int(amount)
+            except (TypeError, ValueError):
+                continue
+            if amount > 0:
+                parts.append((str(code), amount))
+    return parts
+
+
+def race_bet_note(round_no, bets_json, code="", odds=0):
+    parts = _placed_parts(bets_json)
+    detail = "、".join(f"{item} {amount}" for item, amount in parts)
+    note = f"第{int(round_no or 0)}场"
+    if detail:
+        note += f" 押 {detail}"
+    if code:
+        note += f"；开出 {code} {int(odds or 0)}倍"
+    return note[:200]
+
+
+def race_win_note(round_no, code, odds, bets_json):
+    hit = 0
+    for item, amount in _placed_parts(bets_json):
+        if item == str(code or ""):
+            hit = amount
+            break
+    note = f"第{int(round_no or 0)}场 中 {code}，{int(odds or 0)}倍"
+    if hit:
+        note += f"，押中 {hit}"
+    return note[:200]
+
+
+def enrich_coin_ledger():
+    import re
+    pattern = re.compile(r"^第(\d+)场$")
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_name, round_no, code, odds, bets_json, created
+                FROM bet_history
+                """
+            )
+            history = {}
+            for user_name, round_no, code, odds, bets_json, created in cur.fetchall():
+                key = (str(user_name or "").strip().lower(), int(round_no or 0))
+                history.setdefault(key, []).append((int(created or 0), str(code or ""), int(odds or 0), bets_json))
+            cur.execute(
+                """
+                SELECT id, user_name, kind, note, created
+                FROM coin_ledger
+                WHERE kind IN ('bet', 'win')
+                """
+            )
+            updates = []
+            for row_id, user_name, kind, note, created in cur.fetchall():
+                match = pattern.match(str(note or ""))
+                if not match:
+                    continue
+                found = history.get((str(user_name or "").strip().lower(), int(match.group(1))))
+                if not found:
+                    continue
+                stamp = int(created or 0)
+                chosen = min(found, key=lambda item: abs(item[0] - stamp))
+                _created, code, odds, bets_json = chosen
+                if kind == "win":
+                    text = race_win_note(match.group(1), code, odds, bets_json)
+                else:
+                    text = race_bet_note(match.group(1), bets_json, code, odds)
+                updates.append((text, int(row_id)))
+            if updates:
+                cur.executemany("UPDATE coin_ledger SET note=%s WHERE id=%s", updates)
+        conn.commit()
+
+
 def backfill_coin_ledger():
     with connect() as conn:
         with conn.cursor() as cur:
@@ -1017,7 +1101,7 @@ def backfill_coin_ledger():
             orders = cur.fetchall()
             cur.execute("SELECT user_name, coins, status, created FROM payouts")
             payouts = cur.fetchall()
-            cur.execute("SELECT user_name, round_no, bet, won, created FROM bet_history")
+            cur.execute("SELECT user_name, round_no, code, odds, bet, won, bets_json, created FROM bet_history")
             races = cur.fetchall()
             events = {str(row[0]).lower(): [] for row in accounts if not int(row[4] or 0)}
             names = {str(row[1] or row[0]).lower(): str(row[0]).lower() for row in accounts}
@@ -1054,18 +1138,17 @@ def backfill_coin_ledger():
                 events[key].append((stamp, 4, "withdraw", -amount, str(status or "")))
                 if str(status or "") == "rejected":
                     events[key].append((stamp, 5, "payout_refund", amount, "驳回退回"))
-            for user_name, round_no, bet, won, created in races:
+            for user_name, round_no, code, odds, bet, won, bets_json, created in races:
                 key = key_of(user_name)
                 if key not in events:
                     continue
                 stamp = int(created or 0)
                 stake = int(bet or 0)
                 gained = int(won or 0)
-                note = f"第{int(round_no or 0)}场"
                 if stake:
-                    events[key].append((stamp, 6, "bet", -stake, note))
+                    events[key].append((stamp, 6, "bet", -stake, race_bet_note(round_no, bets_json, code, odds)))
                 if gained:
-                    events[key].append((stamp, 7, "win", gained, note))
+                    events[key].append((stamp, 7, "win", gained, race_win_note(round_no, code, odds, bets_json)))
             payload = []
             now = int(time.time())
             for row in accounts:
