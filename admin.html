@@ -767,22 +767,22 @@
     async function paintOdds(root) {
       const payload = await api("/api/admin/odds");
       const rows = payload.rows || [];
-      const pool = payload.pool || 894;
+      const pool = payload.pool || 9193;
+      const total = payload.total || 10000;
       root.innerHTML = `
         <div class="stats">
-          <div class="stat"><span>总签数</span><b>${payload.total || 1000}</b></div>
+          <div class="stat"><span>总签数</span><b>${total}</b></div>
           <div class="stat"><span>可调张数</span><b>${pool}</b></div>
           <div class="stat"><span>当前</span><b>${payload.custom ? "已调整" : "系统默认"}</b></div>
         </div>
-        <p class="note">系统概率按 1000 张签计算。每一档押 100 最多返还 ${payload.maxBack || 95}，庄家留有优势。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。3 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 3)} 张，4 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 4)} 张，5 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 5)} 张，8 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 8)} 张，10 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 10)} 张，20 倍最多 ${Math.floor((payload.maxBack || 95) * 10 / 20)} 张。30 倍及以上保持系统张数。保存后，下一场封盘按新张数抽取。</p>
-        <p class="error" id="odds-error"></p>
+        <p class="note">系统概率按 ${total} 张签计算。倍率不变。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。30 倍及以上保持系统张数。保存后，下一场封盘按新张数抽取。</p>
         <p class="note" id="odds-sum"></p>
         <div class="panel"><table>
           <thead><tr><th>倍率</th><th>系统张数</th><th>系统概率</th><th>当前张数</th><th>当前概率</th><th>期望返还</th></tr></thead>
           <tbody>${rows.map((row) => `<tr>
             <td>${row.odds}</td>
             <td>${row.system}</td>
-            <td>${(row.system / 10).toFixed(1)}%</td>
+            <td>${(row.system * 100 / total).toFixed(2)}%</td>
             <td class="ticket">${row.tunable ? `<input data-odds="${row.odds}" inputmode="numeric" value="${row.tickets}">` : row.tickets}</td>
             <td data-percent="${row.odds}">${esc(row.percent)}</td>
             <td data-back="${row.odds}">${esc(row.back || "")}</td>
@@ -791,37 +791,51 @@
         <div class="tools" style="margin-top:14px">
           <button type="button" class="gold" id="odds-save">保存</button>
           <button type="button" class="ghost" id="odds-reset">恢复系统概率</button>
-        </div>`;
+        </div>
+        <p class="error" id="odds-error"></p>`;
       paintOddsSum(root, pool);
       root.querySelectorAll("[data-odds]").forEach((input) => {
         input.addEventListener("input", () => {
           const tickets = Number(input.value) || 0;
           const odds = Number(input.dataset.odds) || 0;
           const cell = root.querySelector(`[data-percent="${input.dataset.odds}"]`);
-          if (cell) cell.textContent = `${(tickets / 10).toFixed(1)}%`;
+          if (cell) cell.textContent = `${(tickets * 100 / total).toFixed(2)}%`;
           const back = root.querySelector(`[data-back="${input.dataset.odds}"]`);
-          if (back) back.textContent = `${(tickets * odds / 10).toFixed(1)}%`;
+          if (back) back.textContent = `${(tickets * odds * 100 / total).toFixed(1)}%`;
           paintOddsSum(root, pool);
         });
       });
       root.querySelector("#odds-save").addEventListener("click", async () => {
         const tickets = {};
+        const error = root.querySelector("#odds-error");
         root.querySelectorAll("[data-odds]").forEach((input) => {
           tickets[input.dataset.odds] = Number(input.value);
         });
+        const sum = Object.values(tickets).reduce((total, value) => total + (Number(value) || 0), 0);
+        if (sum !== pool) {
+          error.textContent = `没保存：3、4、5、8、10、20 加起来是 ${sum} 张，必须是 ${pool} 张`;
+          error.scrollIntoView({ block: "nearest" });
+          return;
+        }
         const result = await api("/api/admin/odds", { action: "save", tickets });
         if (!result.ok) {
-          root.querySelector("#odds-error").textContent = result.message || "没保存";
+          error.textContent = result.message || "没保存";
+          error.scrollIntoView({ block: "nearest" });
           return;
         }
         await paintOdds(root);
-        root.querySelector("#odds-error").textContent = "已保存";
+        const saved = root.querySelector("#odds-error");
+        saved.textContent = "已保存，刷新后也会保持这组张数";
+        saved.scrollIntoView({ block: "nearest" });
       });
       root.querySelector("#odds-reset").addEventListener("click", async () => {
         if (!window.confirm("恢复成系统默认概率？")) return;
         const result = await api("/api/admin/odds", { action: "reset" });
-        if (!result.ok) root.querySelector("#odds-error").textContent = result.message || "没恢复";
-        else await paintOdds(root);
+        if (!result.ok) {
+          const error = root.querySelector("#odds-error");
+          error.textContent = result.message || "没恢复";
+          error.scrollIntoView({ block: "nearest" });
+        } else await paintOdds(root);
       });
     }
     async function paintAds(root) {

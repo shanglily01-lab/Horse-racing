@@ -16,32 +16,32 @@ CODES = (
     "5-6",
 )
 
-# Odds paired with how many tickets out of 1000 land on them.
-# Every line returns at most 85 coins per 100 staked, so the house keeps an edge.
-# 500 and 1000 are gone: two hits at those prices can empty the book.
+# Odds stay the same. Tickets are out of 10000 so 500 and 1000 can return less than the stake.
+# Old 1000-ticket table paid 500 at 2/1000 and 1000 at 1/1000, both break-even.
+TICKET_TOTAL = 10000
 TICKETS = (
-    (3, 283),
-    (4, 212),
-    (5, 170),
-    (8, 105),
-    (10, 83),
-    (20, 41),
-    (30, 27),
-    (40, 20),
-    (50, 15),
-    (60, 12),
-    (70, 10),
-    (80, 8),
-    (90, 6),
-    (100, 5),
-    (120, 3),
+    (3, 2890),
+    (4, 2171),
+    (5, 1740),
+    (8, 1087),
+    (10, 870),
+    (20, 435),
+    (30, 290),
+    (60, 145),
+    (80, 108),
+    (100, 87),
+    (125, 69),
+    (175, 49),
+    (250, 34),
+    (500, 17),
+    (1000, 8),
 )
 
 ODDS = tuple(odds for odds, _count in TICKETS)
-assert sum(count for _odds, count in TICKETS) == 1000
+assert sum(count for _odds, count in TICKETS) == TICKET_TOTAL
 assert len(ODDS) == len(CODES) == 15
 assert len(set(ODDS)) == 15
-MAX_RETURN = 950
+MAX_RETURN = 9500
 assert all(odds * count <= MAX_RETURN for odds, count in TICKETS)
 
 TUNABLE = (3, 4, 5, 8, 10, 20)
@@ -62,7 +62,7 @@ FRAME_MS = 130
 BET_SECONDS = 30
 RESULT_SECONDS = 4
 STAKE_CHOICES = (1, 5, 10, 50)
-CELL_CAP = 300
+CELL_CAP = 1000
 SEAT_COUNT = 6
 START_MEDALS = 1000
 RECENT_FILE = Path(__file__).resolve().parent / "data" / "recent.json"
@@ -169,14 +169,14 @@ def odds_admin():
             "system": system,
             "tickets": tickets,
             "tunable": odds in TUNABLE,
-            "percent": f"{tickets / 10:.1f}%",
-            "back": f"{tickets * odds / 10:.1f}%",
+            "percent": f"{tickets / 100:.2f}%",
+            "back": f"{tickets * odds / 100:.1f}%",
         })
     return {
         "pool": POOL,
-        "total": 1000,
+        "total": TICKET_TOTAL,
         "custom": custom is not None,
-        "maxBack": MAX_RETURN / 10,
+        "maxBack": MAX_RETURN / 100,
         "rows": rows,
     }
 
@@ -216,7 +216,7 @@ def reset_tunable():
 
 def draw_odds():
     """Pick the winning odds. Low odds come up more often."""
-    ticket = random.randrange(1000)
+    ticket = random.randrange(TICKET_TOTAL)
     covered = 0
     rows = active_tickets()
     for odds, count in rows:
@@ -398,6 +398,7 @@ class Table:
             ],
             "recent": list(self.recent),
             "tickets": [[odds, count] for odds, count in active_tickets()],
+            "ticketTotal": TICKET_TOTAL,
             "cellCap": CELL_CAP,
             "seats": [
                 {"id": seat["id"], "medals": seat["medals"], "bets": dict(seat["bets"])}

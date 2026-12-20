@@ -62,7 +62,7 @@ const TEXT = {
     recoverPreview: "No mail server on this machine. Account {name}, new password {password}",
     rulesTitle: "HOW TO PLAY",
     rulesPlay: "Six horses. You bet a quinella: two horses, either order. The cell shows the smaller number first, such as 1-6.",
-    rulesDraw: "Each race has 15 cells and 15 fixed odds, one odds on each cell. The places are shuffled every race. After betting closes, one of 1000 tickets is drawn. The cell showing that odds wins. The chance belongs to the odds, not to a fixed pair of horses.",
+    rulesDraw: "Each race has 15 cells and 15 fixed odds, one odds on each cell. The places are shuffled every race. After betting closes, one of {total} tickets is drawn. The cell showing that odds wins. The chance belongs to the odds, not to a fixed pair of horses.",
     rulesPay: "A hit pays the coins on that cell times the odds. A miss pays 0 on that cell. One cell holds at most {cap} coins.",
     rulesHeadOdds: "ODDS", rulesHeadTickets: "TICKETS", rulesHeadChance: "CHANCE",
   },
@@ -128,7 +128,7 @@ const TEXT = {
     recoverPreview: "本机还没配发信。账号 {name}，新密码 {password}",
     rulesTitle: "玩法规则",
     rulesPlay: "六匹马。买的是两匹马的连赢，不分先后。格子上小号在前，例如 1-6。",
-    rulesDraw: "每局 15 个格子，15 个固定倍率各放一格，位置每局打乱。封盘后从 1000 张签里抽一张，抽出的倍率所在的那一格获胜。概率跟的是倍率，不是固定马号。",
+    rulesDraw: "每局 15 个格子，15 个固定倍率各放一格，位置每局打乱。封盘后从 {total} 张签里抽一张，抽出的倍率所在的那一格获胜。概率跟的是倍率，不是固定马号。",
     rulesPay: "押中：这一格的下注金币 × 倍率。没押中：这一注赢得是 0。一格最多 {cap} 金币。",
     rulesHeadOdds: "倍率", rulesHeadTickets: "张数", rulesHeadChance: "概率",
   },
@@ -170,7 +170,7 @@ const MESSAGES = {
   "This table waits for the countdown": "这桌要等倒计时结束才开跑",
   "This race is still on": "这局还没结束",
   "That bet is not allowed": "这个下注不行",
-  "300 coins max on one cell": "一格最多 300",
+  "1000 coins max on one cell": "一格最多 1000",
   "Can't claim now": "现在不能领取",
   "That invite code is wrong": "邀请码不对",
   "Already checked in today": "今天已经签过了",
@@ -195,7 +195,7 @@ function fill(key, value) {
 }
 
 function cellCap() {
-  return Number(state && state.cellCap) || 300;
+  return Number(state && state.cellCap) || 1000;
 }
 
 const boardEl = document.querySelector("#board");
@@ -1921,21 +1921,21 @@ document.addEventListener("click", (event) => {
   if (!document.querySelector("#auth-user").contains(event.target)) closeMenu();
 });
 const RULE_ROWS = [
-  ["3", "283", "28.3%"],
-  ["4", "212", "21.2%"],
-  ["5", "170", "17.0%"],
-  ["8", "105", "10.5%"],
-  ["10", "83", "8.3%"],
-  ["20", "41", "4.1%"],
-  ["30", "27", "2.7%"],
-  ["40", "20", "2.0%"],
-  ["50", "15", "1.5%"],
-  ["60", "12", "1.2%"],
-  ["70", "10", "1.0%"],
-  ["80", "8", "0.8%"],
-  ["90", "6", "0.6%"],
-  ["100", "5", "0.5%"],
-  ["120", "3", "0.3%"],
+  ["3", "2890", "28.90%"],
+  ["4", "2171", "21.71%"],
+  ["5", "1740", "17.40%"],
+  ["8", "1087", "10.87%"],
+  ["10", "870", "8.70%"],
+  ["20", "435", "4.35%"],
+  ["30", "290", "2.90%"],
+  ["60", "145", "1.45%"],
+  ["80", "108", "1.08%"],
+  ["100", "87", "0.87%"],
+  ["125", "69", "0.69%"],
+  ["175", "49", "0.49%"],
+  ["250", "34", "0.34%"],
+  ["500", "17", "0.17%"],
+  ["1000", "8", "0.08%"],
 ];
 const rulesMask = document.querySelector("#rules-mask");
 const guideMask = document.querySelector("#guide-mask");
@@ -1974,13 +1974,14 @@ guideMask.addEventListener("click", (event) => {
 function paintRules() {
   document.querySelector("#rules-title").textContent = t("rulesTitle");
   const live = state && Array.isArray(state.tickets) ? state.tickets : null;
+  const total = Number(state && state.ticketTotal) || 10000;
   const source = live
-    ? live.map((row) => [String(row[0]), String(row[1]), `${(Number(row[1]) / 10).toFixed(1)}%`])
+    ? live.map((row) => [String(row[0]), String(row[1]), `${(Number(row[1]) * 100 / total).toFixed(2)}%`])
     : RULE_ROWS;
   const rows = source.map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
   document.querySelector("#rules-body").innerHTML = `
     <p>${t("rulesPlay")}</p>
-    <p>${t("rulesDraw")}</p>
+    <p>${t("rulesDraw").replace("{total}", total)}</p>
     <p>${t("rulesPay").replace("{cap}", cellCap())}</p>
     <table>
       <thead><tr><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>
