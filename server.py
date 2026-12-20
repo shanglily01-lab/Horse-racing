@@ -279,6 +279,11 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": message == "", "message": message}
         if path == "/api/admin/users":
             return {"ok": True, "message": "", "rows": accounts.admin_users()}
+        if path == "/api/admin/user/coins":
+            payload = accounts.admin_coin_log(body.get("name", ""))
+            if payload is None:
+                return {"ok": False, "message": "没有这个用户"}
+            return {"ok": True, "message": "", **payload}
         if path == "/api/admin/user":
             name = body.get("name", "")
             live = self._admin_live(name)
@@ -337,9 +342,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return {"ok": True, "message": "", **page}
             return {"ok": True, "message": "", **db.data_overview()}
         if path == "/api/admin/data/save":
+            before = None
+            key = body.get("key")
+            values = body.get("values")
+            if body.get("table") == "account" and isinstance(key, dict) and isinstance(values, dict) and "coins" in values:
+                before = db.coins_of(key.get("name_key"))
             message, applied = db.data_save(body.get("table"), body.get("key"), body.get("values"))
             if message == "":
-                self._apply_account_edit(body.get("table"), body.get("key"), applied)
+                self._apply_account_edit(body.get("table"), body.get("key"), applied, before)
             return {"ok": message == "", "message": message}
         if path == "/api/admin/data/delete":
             message = db.data_delete(body.get("table"), body.get("key"))
@@ -366,12 +376,14 @@ class Handler(SimpleHTTPRequestHandler):
     def _admin_live(self, name):
         return slips.medals(name)
 
-    def _apply_account_edit(self, table, key, applied):
+    def _apply_account_edit(self, table, key, applied, before=None):
         if table != "account" or not isinstance(key, dict) or not isinstance(applied, dict):
             return
         name = str(key.get("name_key") or "")
         if "coins" in applied:
+            old = int(before) if before is not None else db.coins_of(name)
             slips.set_coins(name, applied["coins"])
+            db.log_coins(name, "admin", int(applied["coins"]) - old, int(applied["coins"]), "数据管理改金币")
             if accounts.active_name() == name.strip().lower():
                 accounts.remember_coins(applied["coins"])
         if "blocked" in applied:

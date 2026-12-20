@@ -105,8 +105,10 @@ def register(name, password, invite="", ip=""):
             users[key]["invitedBy"] = host["name"]
             _add_invite(users[key]["name"], host["name"])
         db.insert_user(key, users[key])
+        db.log_coins(key, "start", START_COINS, START_COINS, "注册赠送")
         if host is not None:
             db.set_coins(host_key, host["coins"])
+            db.log_coins(host_key, "invite", INVITE_COINS, host["coins"], users[key]["name"])
         token = _issue(users[key]["name"])
         return "", token, users[key]["name"]
 
@@ -124,6 +126,7 @@ def _ensure_start(user):
         return
     user["coins"] = START_COINS
     db.set_coins(key, START_COINS)
+    db.log_coins(key, "restore", START_COINS, START_COINS, "补回起始金币")
 
 
 def ensure_start(key):
@@ -302,6 +305,7 @@ def checkin(token, live=None):
         user["coins"] = base + CHECKIN_COINS
         _add_checkin(user["name"], user["checkin"])
         _touch(user["name"], user, ("checkin", "coins"))
+        db.log_coins(user["name"], "checkin", CHECKIN_COINS, user["coins"], user["checkin"])
         _saved_coins = user["coins"]
         return "", _public(user)
 
@@ -472,6 +476,19 @@ def _save_payouts(rows):
     db.save_payouts(rows)
 
 
+def wallet_coins(name, live=None):
+    key = str(name or "").strip().lower()
+    if not key:
+        return 0
+    if live is None:
+        live = slips.medals(key)
+    stored = max(0, int(db.coins_of(key)))
+    if live is None:
+        return stored
+    have = max(0, int(live))
+    return have if have < stored else stored
+
+
 def withdraw(token, amount, address, save, live=None):
     global _saved_coins
     try:
@@ -487,7 +504,8 @@ def withdraw(token, amount, address, save, live=None):
         users, user, message = _active_user(token)
         if message:
             return message, None, ""
-        base = user.get("coins", 0) if live is None else int(live)
+        key = user["name"].lower()
+        base = wallet_coins(key, live)
         if base < amount:
             return "Not enough coins", None, ""
         user["coins"] = base - amount
@@ -507,6 +525,7 @@ def withdraw(token, amount, address, save, live=None):
             fields.append("tron")
         _touch(user["name"], user, tuple(fields))
         _save_payouts(rows)
+        db.log_coins(key, "withdraw", -amount, user["coins"], pay.usdt_text(amount))
         _saved_coins = user["coins"]
         return "", _public(user), pay.usdt_text(amount)
 
@@ -583,10 +602,12 @@ def fulfill_order(order_no, active_name=""):
             return False, None, ""
         _ready(user)
         live = slips.medals(key)
-        base = live if live is not None else int(user.get("coins", 0))
-        user["coins"] = base + int(order.get("coins") or 0)
+        base = wallet_coins(key, live)
+        gained = int(order.get("coins") or 0)
+        user["coins"] = base + gained
         order["status"] = "paid"
         db.set_coins(key, user["coins"])
+        db.log_coins(key, "deposit", gained, user["coins"], str(order.get("channel") or ""))
         _save_orders(orders)
         if key and key == str(active_name or "").lower():
             _saved_coins = user["coins"]
@@ -860,7 +881,13 @@ def admin_users():
     with _lock:
         users = _load()
         counts = _invite_counts(users)
-        rows = [_staff(user, counts.get(key, 0)) for key, user in users.items() if not user.get("bot")]
+        rows = []
+        for key, user in users.items():
+            if user.get("bot"):
+                continue
+            row = _staff(user, counts.get(key, 0))
+            row["coins"] = wallet_coins(key)
+            rows.append(row)
     rows.sort(key=lambda row: (-row["created"], row["name"].lower()))
     return rows
 
@@ -882,6 +909,7 @@ def admin_update_user(name, coins=None, blocked=None, live=None):
         if user is None:
             return "没有这个用户", None, None, False
         _ready(user)
+        before = wallet_coins(key, live)
         if live is not None and coins is None:
             user["coins"] = int(live)
         changed = None
@@ -901,8 +929,12 @@ def admin_update_user(name, coins=None, blocked=None, live=None):
             fields.append("blocked")
         if fields:
             _touch(key, user, tuple(fields))
+        if coins is not None:
+            db.log_coins(key, "admin", int(coins) - before, int(coins), "后台改金币")
         counts = _invite_counts(users)
-        return "", _staff(user, counts.get(key, 0)), changed, kick
+        row = _staff(user, counts.get(key, 0))
+        row["coins"] = wallet_coins(key) if coins is None else int(coins)
+        return "", row, changed, kick
 
 
 def admin_delete_user(name):
@@ -962,8 +994,9 @@ def admin_credit(name, yuan, channel, live=None):
         if user is None:
             return "没有这个用户", None
         _ready(user)
-        base = int(live) if live is not None else int(user.get("coins") or 0)
+        base = wallet_coins(key, live)
         user["coins"] = base + coins
+        db.log_coins(key, "deposit", coins, user["coins"], channel)
         orders = _orders()
         order_no = f"HR{int(time.time())}{secrets.token_hex(3)}"
         orders[order_no] = {
@@ -996,10 +1029,12 @@ def admin_payouts():
         rows_in = _payouts()
     rows = []
     for pid, row in rows_in.items():
+        name = row.get("user") or ""
         rows.append({
             "id": pid,
-            "user": row.get("user") or "",
+            "user": name,
             "coins": int(row.get("coins") or 0),
+            "have": wallet_coins(name),
             "usdt": row.get("usdt") or "",
             "address": row.get("address") or "",
             "status": row.get("status") or "pending",
@@ -1032,13 +1067,12 @@ def admin_payout(pid, action, live_name="", live_coins=None):
                 return "没有这个用户", None
             _ready(user)
             amount = int(row.get("coins") or 0)
-            if live_coins is not None and key == str(live_name or "").lower():
-                base = int(live_coins)
-            else:
-                base = int(user.get("coins") or 0)
+            live = live_coins if key == str(live_name or "").lower() else None
+            base = wallet_coins(key, live)
             user["coins"] = base + amount
             row["status"] = "rejected"
             db.set_coins(key, user["coins"])
+            db.log_coins(key, "payout_refund", amount, user["coins"], "驳回退回")
             if key == str(live_name or "").lower():
                 _saved_coins = user["coins"]
                 sync = user["coins"]
@@ -1056,6 +1090,22 @@ def admin_checkins():
                 rows.append({"user": user["name"], "date": day, "coins": CHECKIN_COINS, "time": 0})
     rows.sort(key=lambda row: (int(row.get("time") or 0), row.get("date") or ""), reverse=True)
     return rows
+
+
+def admin_coin_log(name):
+    key = str(name or "").strip().lower()
+    if not key:
+        return None
+    with _lock:
+        user = _load().get(key)
+        if user is None or user.get("bot"):
+            return None
+        display = user["name"]
+    return {
+        "name": display,
+        "coins": wallet_coins(key),
+        "rows": db.coin_log(key),
+    }
 
 
 def admin_invites():

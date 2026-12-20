@@ -130,6 +130,17 @@ SCHEMA = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS coin_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_name VARCHAR(32) NOT NULL,
+        kind VARCHAR(24) NOT NULL,
+        delta INT NOT NULL,
+        balance INT NOT NULL,
+        note VARCHAR(200) NOT NULL DEFAULT '',
+        created INT NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS ads (
         id VARCHAR(16) NOT NULL PRIMARY KEY,
         slot VARCHAR(16) NOT NULL,
@@ -255,10 +266,12 @@ def ensure():
                 for statement in SCHEMA:
                     _script(cur, statement)
                 cur.execute("CREATE INDEX IF NOT EXISTS user_recent ON bet_history (user_name, id)")
+                cur.execute("CREATE INDEX IF NOT EXISTS coin_ledger_user ON coin_ledger (user_name, id)")
                 _ads_counters(cur)
                 _account_ip(cur)
             conn.commit()
         _import_mysql_if_empty()
+        backfill_coin_ledger()
         _ready = True
 
 
@@ -298,6 +311,7 @@ _COPY_TABLES = (
     "visits",
     "geo_cache",
     "bet_history",
+    "coin_ledger",
 )
 
 
@@ -912,6 +926,174 @@ def set_coins(name_key, coins):
         conn.commit()
 
 
+def log_coins(user_name, kind, delta, balance, note=""):
+    user_name = str(user_name or "").strip().lower()
+    if not user_name or user_name.startswith("guest:"):
+        return
+    try:
+        delta = int(delta)
+        balance = max(0, int(balance))
+    except (TypeError, ValueError):
+        return
+    if delta == 0:
+        return
+    kind = str(kind or "adjust")[:24]
+    note = str(note or "")[:200]
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO coin_ledger (user_name, kind, delta, balance, note, created)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (user_name, kind, delta, balance, note, int(time.time())),
+            )
+        conn.commit()
+
+
+def coin_log(user_name, limit=300):
+    user_name = str(user_name or "").strip().lower()
+    if not user_name:
+        return []
+    try:
+        limit = max(1, min(500, int(limit)))
+    except (TypeError, ValueError):
+        limit = 300
+    ensure()
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT kind, delta, balance, note, created
+                FROM coin_ledger
+                WHERE user_name=%s
+                ORDER BY id DESC
+                LIMIT %s
+                """,
+                (user_name, limit),
+            )
+            rows = [
+                {
+                    "kind": row[0],
+                    "delta": int(row[1]),
+                    "balance": int(row[2]),
+                    "note": row[3] or "",
+                    "time": int(row[4]),
+                }
+                for row in cur.fetchall()
+            ]
+        conn.commit()
+    return rows
+
+
+def backfill_coin_ledger():
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM coin_ledger")
+            if int(cur.fetchone()[0]):
+                return
+            cur.execute(
+                """
+                SELECT name_key, name, coins, created, is_bot
+                FROM account
+                """
+            )
+            accounts = cur.fetchall()
+            if not accounts:
+                return
+            cur.execute("SELECT user_name, host_name, coins, created FROM invites")
+            invites = cur.fetchall()
+            cur.execute("SELECT user_name, day, coins, created FROM checkins")
+            checkins = cur.fetchall()
+            cur.execute("SELECT user_name, coins, channel, status, created FROM orders")
+            orders = cur.fetchall()
+            cur.execute("SELECT user_name, coins, status, created FROM payouts")
+            payouts = cur.fetchall()
+            cur.execute("SELECT user_name, round_no, bet, won, created FROM bet_history")
+            races = cur.fetchall()
+            events = {str(row[0]).lower(): [] for row in accounts if not int(row[4] or 0)}
+            names = {str(row[1] or row[0]).lower(): str(row[0]).lower() for row in accounts}
+
+            def key_of(name):
+                text = str(name or "").strip().lower()
+                return names.get(text, text)
+
+            for row in accounts:
+                if int(row[4] or 0):
+                    continue
+                key = str(row[0]).lower()
+                events.setdefault(key, []).append((int(row[3] or 0), 0, "start", 500, "注册赠送"))
+            for user_name, host_name, coins, created in invites:
+                host = key_of(host_name)
+                if host in events:
+                    events[host].append((int(created or 0), 1, "invite", int(coins or 0), str(user_name or "")))
+            for user_name, day, coins, created in checkins:
+                key = key_of(user_name)
+                if key in events:
+                    events[key].append((int(created or 0), 2, "checkin", int(coins or 0), str(day or "")))
+            for user_name, coins, channel, status, created in orders:
+                if str(status or "") != "paid":
+                    continue
+                key = key_of(user_name)
+                if key in events:
+                    events[key].append((int(created or 0), 3, "deposit", int(coins or 0), str(channel or "")))
+            for user_name, coins, status, created in payouts:
+                key = key_of(user_name)
+                if key not in events:
+                    continue
+                amount = int(coins or 0)
+                stamp = int(created or 0)
+                events[key].append((stamp, 4, "withdraw", -amount, str(status or "")))
+                if str(status or "") == "rejected":
+                    events[key].append((stamp, 5, "payout_refund", amount, "驳回退回"))
+            for user_name, round_no, bet, won, created in races:
+                key = key_of(user_name)
+                if key not in events:
+                    continue
+                stamp = int(created or 0)
+                stake = int(bet or 0)
+                gained = int(won or 0)
+                note = f"第{int(round_no or 0)}场"
+                if stake:
+                    events[key].append((stamp, 6, "bet", -stake, note))
+                if gained:
+                    events[key].append((stamp, 7, "win", gained, note))
+            payload = []
+            now = int(time.time())
+            for row in accounts:
+                if int(row[4] or 0):
+                    continue
+                key = str(row[0]).lower()
+                rows = events.get(key) or []
+                known = [stamp for stamp, _order, _kind, _delta, _note in rows if stamp]
+                if known:
+                    first = min(known)
+                    rows = [
+                        (first if kind == "start" and not stamp else stamp, order, kind, delta, note)
+                        for stamp, order, kind, delta, note in rows
+                    ]
+                    events[key] = rows
+                balance = 0
+                for stamp, _order, kind, delta, note in sorted(events.get(key) or []):
+                    if not delta:
+                        continue
+                    balance = max(0, balance + int(delta))
+                    payload.append((key, kind, int(delta), balance, str(note or "")[:200], int(stamp or 0)))
+                current = max(0, int(row[2] or 0))
+                if current != balance:
+                    payload.append((key, "adjust", current - balance, current, "对齐当前余额", now))
+            if payload:
+                cur.executemany(
+                    """
+                    INSERT INTO coin_ledger (user_name, kind, delta, balance, note, created)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    payload,
+                )
+        conn.commit()
+
+
 _ROW_COLUMNS = (
     "name_key", "name", "salt", "pass_hash", "nickname", "avatar", "email", "coins", "stake", "checkin", "created",
     "is_bot", "invited_by", "tron", "blocked", "email_pending", "email_code", "email_expires", "email_sent", "recover_sent",
@@ -959,6 +1141,8 @@ def delete_user(name_key):
         with conn.cursor() as cur:
             cur.execute("DELETE FROM account WHERE name_key=%s AND is_bot=0", (name_key,))
             changed = cur.rowcount
+            if changed:
+                cur.execute("DELETE FROM coin_ledger WHERE user_name=%s", (name_key,))
         conn.commit()
     return changed > 0
 
@@ -1098,6 +1282,16 @@ _DATA_TABLES = {
         "floats": (),
         "deletable": True,
     },
+    "coin_ledger": {
+        "label": "金币流水",
+        "pk": ("id",),
+        "order": "id DESC",
+        "hidden": (),
+        "editable": (),
+        "ints": ("id", "delta", "balance", "created"),
+        "floats": (),
+        "deletable": False,
+    },
     "visits": {
         "label": "访问",
         "pk": ("day", "ip"),
@@ -1129,6 +1323,7 @@ _DATA_LABELS = {
     "address": "地址", "payout_id": "单号", "usdt": "USDT", "id": "编号", "host_name": "邀请人",
     "day": "日期", "code": "组合", "odds": "赔率", "bet": "下注", "won": "赢得",
     "round_no": "场次", "bets_json": "下注明细", "ip": "IP", "hits": "次数",
+    "kind": "类型", "delta": "变化", "balance": "余额", "note": "说明",
     "first_at": "首次", "last_at": "最后", "device": "设备", "region": "地区",
 }
 

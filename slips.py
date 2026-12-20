@@ -63,6 +63,7 @@ def bet(key, code, amount, table, table_id):
         slip["bets"][code] = have + cost
         medals_now = slip["medals"]
     _store(key, medals_now)
+    db.log_coins(key, "bet", -cost, medals_now, str(code))
     return ""
 
 
@@ -74,10 +75,13 @@ def refund(key, table, table_id):
         return "Betting is closed"
     with _lock:
         slip = _slip(key, table_id)
-        slip["medals"] += sum(slip["bets"].values())
+        back = sum(slip["bets"].values())
+        slip["medals"] += back
         slip["bets"] = {}
         medals_now = slip["medals"]
     _store(key, medals_now)
+    if back:
+        db.log_coins(key, "refund", back, medals_now, "退注")
     return ""
 
 
@@ -94,6 +98,7 @@ def refill(key, table, table_id):
         slip["medals"] += 500
         medals_now = slip["medals"]
     _store(key, medals_now)
+    db.log_coins(key, "refill", 500, medals_now, "补币")
     return ""
 
 
@@ -146,6 +151,8 @@ def _sync(payload, table_id):
         try:
             _store(key, medals_now)
             if key and not str(key).startswith("guest:"):
+                if gained > 0:
+                    db.log_coins(key, "win", gained, medals_now, f"{code} x{odds}")
                 db.note_race(key, round_no, {"code": code, "odds": odds}, bets)
         except Exception:
             pass

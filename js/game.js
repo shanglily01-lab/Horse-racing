@@ -50,7 +50,7 @@ const TEXT = {
     coinsOut: "COINS", tronAddress: "TRON ADDRESS", saveAddress: "Save this address",
     uploadQr: "UPLOAD QR",
     qrRead: "Tron address filled in from the QR code.",
-    withdrawTip: "USDT on TRON only. More than 10000 coins. 1 yuan = 10 coins, 1 USDT = 7 yuan. Arrives within 24 hours.",
+    withdrawTip: "USDT on TRON only. You have {n} coins. More than 10000 coins. 1 yuan = 10 coins, 1 USDT = 7 yuan. Arrives within 24 hours.",
     withdrawDone: "Submitted. {n} USDT will arrive within 24 hours.",
     payOpened: "Payment page opened. Coins arrive after it succeeds. If the jump fails, refresh the home page.",
     usdtLine: "Send {n} USDT on TRON (TRC20). Coins arrive after the transfer is confirmed.",
@@ -116,7 +116,7 @@ const TEXT = {
     coinsOut: "金币", tronAddress: "波场地址", saveAddress: "自动保存地址",
     uploadQr: "上传二维码",
     qrRead: "已从二维码识别出波场地址。",
-    withdrawTip: "只能提到波场地址的 USDT。金币要大于 10000，1 元 = 10 金币，1 U = 7 元，24 小时内到账。",
+    withdrawTip: "只能提到波场地址的 USDT。当前实际金币 {n}。金币要大于 10000，1 元 = 10 金币，1 U = 7 元，24 小时内到账。",
     withdrawDone: "已提交。{n} USDT 将在 24 小时内到账。",
     payOpened: "已打开支付页。支付成功后金币到账。如果没跳转，回到主页刷新。",
     usdtLine: "请用波场 TRC20 转 {n} USDT。到账确认后金币才会加上。",
@@ -298,6 +298,13 @@ let leadBets = null;
 
 function seat() {
   return state.seats[0];
+}
+
+function purseCoins() {
+  if (state && state.seats && state.seats[0] && Number.isFinite(Number(seat().medals))) {
+    return Math.max(0, Number(seat().medals) || 0);
+  }
+  return Math.max(0, Number(profile && profile.coins) || 0);
 }
 
 function clientToken() {
@@ -1687,10 +1694,12 @@ function openProfile(kind) {
     if (kind === "password") field.value = "";
   });
   if (kind === "withdraw") {
+    const have = purseCoins();
     document.querySelector("#withdraw-amount").value = "";
+    document.querySelector("#withdraw-amount").max = String(have);
     document.querySelector("#withdraw-address").value = profile && profile.tron || "";
     document.querySelector("#withdraw-save").checked = false;
-    document.querySelector("#withdraw-note").textContent = t("withdrawTip");
+    document.querySelector("#withdraw-note").textContent = t("withdrawTip").replace("{n}", have);
   }
   if (kind === "deposit") {
     selectedYuan = 30;
@@ -1822,10 +1831,17 @@ async function saveProfile() {
     return;
   }
   if (profileKind === "withdraw") {
+    const have = purseCoins();
+    const amount = Number(document.querySelector("#withdraw-amount").value);
+    if (!Number.isFinite(amount) || amount > have) {
+      profileError.textContent = say("Not enough coins");
+      document.querySelector("#withdraw-note").textContent = t("withdrawTip").replace("{n}", have);
+      return;
+    }
     const payload = await authPost("/api/cash", {
       token,
       action: "withdraw",
-      amount: Number(document.querySelector("#withdraw-amount").value),
+      amount,
       address: document.querySelector("#withdraw-address").value,
       save: document.querySelector("#withdraw-save").checked,
     });

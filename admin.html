@@ -89,6 +89,11 @@
     th, td { padding: 10px 8px; border-bottom: 1px solid #243846; text-align: left; vertical-align: top; }
     th { color: var(--muted); font-weight: 650; font-size: 12px; letter-spacing: 0.06em; }
     tr.pick { background: rgba(230, 180, 0, 0.08); }
+    tbody tr.user-row { cursor: pointer; }
+    tbody tr.user-row:hover { background: rgba(230, 180, 0, 0.08); }
+    .plus { color: var(--ok); }
+    .minus { color: var(--bad); }
+    .coin-log { margin-top: 16px; }
     .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #243846; font-size: 12px; }
     .tag.wait { color: #ffe56a; }
     .tag.ok { color: var(--ok); }
@@ -198,6 +203,32 @@
       const kind = status === "paid" ? "ok" : (status === "rejected" ? "no" : "wait");
       return `<span class="tag ${kind}">${text}</span>`;
     }
+    const COIN_KINDS = {
+      start: "注册赠送", invite: "邀请奖励", checkin: "每日签到", deposit: "充值",
+      withdraw: "提现", payout_refund: "提现驳回", bet: "下注", win: "中奖",
+      refund: "退注", refill: "补币", admin: "后台调整", restore: "补回起始金币",
+      adjust: "对齐余额",
+    };
+    function coinKind(kind) { return COIN_KINDS[kind] || kind || "—"; }
+    function coinDelta(delta) {
+      const n = Number(delta) || 0;
+      const text = n > 0 ? `+${n}` : String(n);
+      return `<span class="${n > 0 ? "plus" : "minus"}">${text}</span>`;
+    }
+    function coinLogTable(rows) {
+      return `<table>
+        <thead><tr><th>时间</th><th>类型</th><th>变化</th><th>余额</th><th>说明</th></tr></thead>
+        <tbody>${(rows || []).map((row) => `<tr>
+          <td>${when(row.time)}</td><td>${esc(coinKind(row.kind))}</td><td>${coinDelta(row.delta)}</td>
+          <td>${row.balance}</td><td>${esc(row.note || "—")}</td>
+        </tr>`).join("") || `<tr><td colspan="5">还没有金币变化</td></tr>`}</tbody>
+      </table>`;
+    }
+    async function loadCoinLog(name) {
+      const payload = await api("/api/admin/user/coins", { name });
+      if (!payload.ok) return { coins: 0, rows: [], message: payload.message || "没读到金币变化" };
+      return payload;
+    }
     async function api(path, body) {
       const response = await fetch(path, {
         method: "POST",
@@ -263,16 +294,35 @@
           <div class="stat"><span>停用</span><b>${blocked}</b></div>
           <div class="stat"><span>金币合计</span><b>${coins}</b></div>
         </div>
+        <p class="note">点击用户，查看这个账号的金币变化。</p>
         <div class="panel"><table>
           <thead><tr><th>账号</th><th>昵称</th><th>邮箱</th><th>金币</th><th>邀请人</th><th>邀请人数</th><th>最近签到</th><th>注册IP</th><th>状态</th></tr></thead>
-          <tbody>${users.map((user) => `<tr>
+          <tbody>${users.map((user) => `<tr class="user-row${user.name === picked ? " pick" : ""}" data-name="${esc(user.name)}">
             <td>${esc(user.name)}</td><td>${esc(user.nickname || "—")}</td><td>${esc(user.email || "—")}</td>
             <td>${user.coins}</td><td>${esc(user.invitedBy || "—")}</td><td>${user.invites}</td><td>${esc(user.checkin || "—")}</td>
             <td>${esc(user.ip || "—")}</td>
             <td>${user.blocked ? '<span class="tag no">停用</span>' : '<span class="tag ok">正常</span>'}</td>
           </tr>`).join("") || `<tr><td colspan="9">还没有注册用户</td></tr>`}
           </tbody>
-        </table></div>`;
+        </table></div>
+        <div class="panel coin-log" id="coin-log" hidden></div>`;
+      root.querySelectorAll("tr.user-row").forEach((row) => {
+        row.addEventListener("click", async () => {
+          picked = row.dataset.name;
+          await paintUsers(root);
+        });
+      });
+      if (picked) await paintUserCoins(root, picked);
+    }
+    async function paintUserCoins(root, name) {
+      const box = root.querySelector("#coin-log");
+      if (!box) return;
+      const payload = await loadCoinLog(name);
+      box.hidden = false;
+      box.innerHTML = `
+        <h2>${esc(name)} 的金币变化</h2>
+        <p class="note">当前实际金币 <b>${payload.coins}</b></p>
+        ${payload.message ? `<p class="error">${esc(payload.message)}</p>` : coinLogTable(payload.rows)}`;
     }
 
     async function paintManage(root) {
@@ -289,7 +339,7 @@
       const find = root.querySelector("#find");
       find.addEventListener("input", () => paintPeople(root, find.value));
       paintPeople(root, "");
-      paintDetail(root, user);
+      await paintDetail(root, user);
     }
     function paintPeople(root, query) {
       const text = query.trim().toLowerCase();
@@ -306,7 +356,7 @@
       });
     }
     function findValue(root) { return root.querySelector("#find").value; }
-    function paintDetail(root, user) {
+    async function paintDetail(root, user) {
       const box = root.querySelector("#detail");
       if (!user) {
         box.innerHTML = `<p class="note">还没有注册用户</p>`;
@@ -317,6 +367,7 @@
           <h2>${esc(user.name)}</h2>
           <p>昵称 <b>${esc(user.nickname || "—")}</b></p>
           <p>邮箱 <b>${esc(user.email || "未绑定")}</b></p>
+          <p>实际金币 <b>${user.coins}</b></p>
           <p>波场地址 <b>${esc(user.tron || "未保存")}</b></p>
           <p>邀请人 <b>${esc(user.invitedBy || "—")}</b> · 已邀请 <b>${user.invites}</b> 人</p>
           <p>最近签到 <b>${esc(user.checkin || "—")}</b></p>
@@ -331,7 +382,8 @@
           <button type="button" class="bad" id="delete-user">删除用户</button>
         </div>
         <p class="error" id="manage-error"></p>
-        <p class="note">停用后不能登录。删除后账号立刻消失，这个名字可以再注册。</p>`;
+        <p class="note">停用后不能登录。删除后账号立刻消失，这个名字可以再注册。</p>
+        <div class="coin-log" id="manage-coins"><p class="note">正在读取金币变化…</p></div>`;
       box.querySelector("#save-coins").addEventListener("click", async () => {
         const coins = Number(box.querySelector("#coins").value);
         const payload = await api("/api/admin/user", { name: user.name, coins });
@@ -355,11 +407,16 @@
         picked = "";
         await refreshManage(root);
       });
+      const log = await loadCoinLog(user.name);
+      const coinsBox = box.querySelector("#manage-coins");
+      if (coinsBox) {
+        coinsBox.innerHTML = `<h2>金币变化</h2><p class="note">当前实际金币 <b>${log.coins}</b></p>${coinLogTable(log.rows)}`;
+      }
     }
     async function refreshManage(root) {
       await loadUsers();
       paintPeople(root, findValue(root));
-      paintDetail(root, users.find((user) => user.name === picked));
+      await paintDetail(root, users.find((user) => user.name === picked));
     }
 
     async function paintDeposits(root) {
@@ -412,15 +469,15 @@
       const pending = rows.filter((row) => row.status === "pending").length;
       root.innerHTML = `
         <div class="stats"><div class="stat"><span>提现单</span><b>${rows.length}</b></div><div class="stat"><span>待打款</span><b>${pending}</b></div></div>
-        <p class="note">金币提交时已经扣掉。1 元 = 10 金币，1 U = 7 元。驳回会把金币退回。</p>
+        <p class="note">提交时已按用户实际金币扣款。当前金币是扣完后的余额。1 元 = 10 金币，1 U = 7 元。驳回会把金币退回。</p>
         <p class="error" id="payout-error"></p>
         <div class="panel"><table>
-          <thead><tr><th>单号</th><th>用户</th><th>金币</th><th>USDT</th><th>波场地址</th><th>状态</th><th>时间</th><th></th></tr></thead>
+          <thead><tr><th>单号</th><th>用户</th><th>提现金币</th><th>当前金币</th><th>USDT</th><th>波场地址</th><th>状态</th><th>时间</th><th></th></tr></thead>
           <tbody>${rows.map((row) => `<tr>
-            <td>${esc(row.id)}</td><td>${esc(row.user)}</td><td>${row.coins}</td><td>${esc(row.usdt)}</td><td>${esc(row.address)}</td>
+            <td>${esc(row.id)}</td><td>${esc(row.user)}</td><td>${row.coins}</td><td>${row.have ?? "—"}</td><td>${esc(row.usdt)}</td><td>${esc(row.address)}</td>
             <td>${tag(row.status)}</td><td>${when(row.created)}</td>
             <td>${row.status === "pending" ? `<button type="button" class="ghost" data-act="done" data-id="${esc(row.id)}">已打款</button> <button type="button" class="bad" data-act="reject" data-id="${esc(row.id)}">驳回</button>` : ""}</td>
-          </tr>`).join("") || `<tr><td colspan="8">还没有提现</td></tr>`}
+          </tr>`).join("") || `<tr><td colspan="9">还没有提现</td></tr>`}
           </tbody>
         </table></div>`;
       root.querySelectorAll("[data-act]").forEach((button) => {
