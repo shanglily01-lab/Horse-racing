@@ -17,29 +17,32 @@ CODES = (
 )
 
 # Odds paired with how many tickets out of 1000 land on them.
-# This is the same split as HorseCore.shot, written as a table.
+# Every line returns at most 85 coins per 100 staked, so the house keeps an edge.
+# 500 and 1000 are gone: two hits at those prices can empty the book.
 TICKETS = (
-    (3, 290),
-    (4, 220),
-    (5, 169),
-    (8, 112),
-    (10, 86),
-    (20, 42),
-    (30, 28),
-    (60, 13),
-    (80, 12),
-    (100, 9),
-    (125, 7),
-    (175, 5),
-    (250, 4),
-    (500, 2),
-    (1000, 1),
+    (3, 283),
+    (4, 212),
+    (5, 170),
+    (8, 105),
+    (10, 83),
+    (20, 41),
+    (30, 27),
+    (40, 20),
+    (50, 15),
+    (60, 12),
+    (70, 10),
+    (80, 8),
+    (90, 6),
+    (100, 5),
+    (120, 3),
 )
 
 ODDS = tuple(odds for odds, _count in TICKETS)
 assert sum(count for _odds, count in TICKETS) == 1000
 assert len(ODDS) == len(CODES) == 15
 assert len(set(ODDS)) == 15
+MAX_RETURN = 850
+assert all(odds * count <= MAX_RETURN for odds, count in TICKETS)
 
 TUNABLE = (3, 4, 5, 8, 10, 20)
 SYSTEM = {odds: count for odds, count in TICKETS}
@@ -59,7 +62,7 @@ FRAME_MS = 130
 BET_SECONDS = 30
 RESULT_SECONDS = 4
 STAKE_CHOICES = (1, 5, 10, 50)
-CELL_CAP = 1000
+CELL_CAP = 300
 SEAT_COUNT = 6
 START_MEDALS = 1000
 RECENT_FILE = Path(__file__).resolve().parent / "data" / "recent.json"
@@ -123,7 +126,7 @@ def _clean_weights(found):
             tickets = int(found[odds])
         except (TypeError, ValueError):
             return None
-        if tickets < 1:
+        if tickets < 1 or odds * tickets > MAX_RETURN:
             return None
         cleaned[odds] = tickets
     if sum(cleaned.values()) != POOL:
@@ -167,11 +170,13 @@ def odds_admin():
             "tickets": tickets,
             "tunable": odds in TUNABLE,
             "percent": f"{tickets / 10:.1f}%",
+            "back": f"{tickets * odds / 10:.1f}%",
         })
     return {
         "pool": POOL,
         "total": 1000,
         "custom": custom is not None,
+        "maxBack": MAX_RETURN / 10,
         "rows": rows,
     }
 
@@ -188,6 +193,8 @@ def set_tunable(raw):
             return "张数要是整数"
         if tickets < 1 or tickets > POOL:
             return "每一项至少 1 张"
+        if odds * tickets > MAX_RETURN:
+            return f"{odds} 倍最多 {MAX_RETURN // odds} 张，再多庄家会亏"
         found[odds] = tickets
     if sum(found.values()) != POOL:
         return f"3、4、5、8、10、20 加起来必须是 {POOL} 张"
@@ -327,7 +334,7 @@ class Table:
             seat = self.seats[seat_id - 1]
             have = seat["bets"].get(code, 0)
             if have >= CELL_CAP:
-                return "1000 coins max on one cell"
+                return f"{CELL_CAP} coins max on one cell"
             cost = min(amount, CELL_CAP - have, seat["medals"])
             if cost <= 0:
                 return "Not enough coins"
@@ -391,6 +398,7 @@ class Table:
             ],
             "recent": list(self.recent),
             "tickets": [[odds, count] for odds, count in active_tickets()],
+            "cellCap": CELL_CAP,
             "seats": [
                 {"id": seat["id"], "medals": seat["medals"], "bets": dict(seat["bets"])}
                 for seat in self.seats

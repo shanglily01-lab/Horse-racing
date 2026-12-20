@@ -7,7 +7,7 @@ import accounts
 
 PICK = 5
 # Same ticket weights as the draw. Low odds are chosen more often.
-POOL = ((3, 290), (4, 220), (5, 169), (8, 112), (10, 86), (20, 42))
+POOL = ((3, 283), (4, 212), (5, 170), (8, 105), (10, 83), (20, 41))
 
 _lock = threading.Lock()
 _slots = {}

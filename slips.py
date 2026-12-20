@@ -55,7 +55,7 @@ def bet(key, code, amount, table, table_id):
             return "Not enough coins"
         have = slip["bets"].get(code, 0)
         if have >= CELL_CAP:
-            return "1000 coins max on one cell"
+            return f"{CELL_CAP} coins max on one cell"
         cost = min(amount, CELL_CAP - have, slip["medals"])
         if cost <= 0:
             return "Not enough coins"
