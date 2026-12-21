@@ -228,8 +228,12 @@
     function packRace(round, group) {
       const bets = group.filter((row) => row.kind === "bet");
       const wins = group.filter((row) => row.kind === "win");
-      const stake = bets.reduce((sum, row) => sum + Math.abs(Number(row.delta) || 0), 0);
+      let stake = bets.reduce((sum, row) => sum + Math.abs(Number(row.delta) || 0), 0);
       const won = wins.reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
+      if (!bets.length && wins[0]) {
+        const hit = String(wins[0].note || "").match(/押中\s*(\d+)/);
+        if (hit) stake = Number(hit[1]) || 0;
+      }
       const cells = {};
       const extras = [];
       bets.forEach((row) => {
@@ -248,28 +252,35 @@
       return {
         time: group[0].time,
         kind: won > 0 ? "win" : "bet",
-        stake: bets.length ? stake : "",
+        stake: bets.length || stake ? stake : "",
         won: wins.length || bets.length ? won : "",
-        delta: wins.length || bets.length ? won - stake : group[0].delta,
+        delta: wins.length || bets.length || stake ? won - stake : group[0].delta,
         balance: group[0].balance,
         note,
       };
     }
     function groupedCoinRows(rows) {
       const list = rows || [];
+      const used = list.map(() => false);
       const out = [];
-      let i = 0;
-      while (i < list.length) {
+      for (let i = 0; i < list.length; i += 1) {
+        if (used[i]) continue;
         const row = list[i];
         const round = raceNo(row.note);
         if ((row.kind === "bet" || row.kind === "win") && round) {
           const group = [];
-          while (i < list.length && (list[i].kind === "bet" || list[i].kind === "win") && raceNo(list[i].note) === round) {
-            group.push(list[i]);
-            i += 1;
+          const anchor = Number(row.time) || 0;
+          for (let j = i; j < list.length; j += 1) {
+            if (used[j]) continue;
+            const other = list[j];
+            if ((other.kind !== "bet" && other.kind !== "win") || raceNo(other.note) !== round) continue;
+            if (Math.abs((Number(other.time) || 0) - anchor) > 1800) continue;
+            group.push(other);
+            used[j] = true;
           }
           out.push(packRace(round, group));
         } else {
+          used[i] = true;
           out.push({
             time: row.time,
             kind: row.kind,
@@ -279,7 +290,6 @@
             balance: row.balance,
             note: row.note,
           });
-          i += 1;
         }
       }
       return out;
