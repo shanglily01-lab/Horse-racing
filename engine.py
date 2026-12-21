@@ -47,7 +47,7 @@ assert all(odds * count <= MAX_RETURN for odds, count in TICKETS)
 TUNABLE = (3, 4, 5, 8, 10, 20)
 SYSTEM = {odds: count for odds, count in TICKETS}
 POOL = sum(SYSTEM[odds] for odds in TUNABLE)
-# Trial: only 3x-20x can win, and the board only shows those six odds.
+# Trial: only 3x-20x can win. The board still shows the original 15 odds.
 TRIAL = {
     3: 3150,
     4: 2362,
@@ -283,10 +283,6 @@ def reset_tunable():
         _weights_ready = True
 
 
-def trial_on():
-    return _is_trial(_load_weights())
-
-
 def draw_odds():
     """Pick the winning odds. Low odds come up more often."""
     ticket = random.randrange(TICKET_TOTAL)
@@ -303,14 +299,7 @@ def draw_odds():
 
 
 def fresh_board():
-    """Place odds on the 15 cells. Trial repeats 3x-20x; otherwise each odds sits once."""
-    if trial_on():
-        board = list(TUNABLE) * 2
-        extra = list(TUNABLE)
-        random.shuffle(extra)
-        board.extend(extra[: len(CODES) - len(board)])
-        random.shuffle(board)
-        return board
+    """Place each odds on one cell. The master list is never rewritten."""
     board = list(ODDS)
     random.shuffle(board)
     return board
@@ -356,11 +345,7 @@ class Table:
 
     def _close(self):
         rolled = draw_odds()
-        spots = [index for index, odds in enumerate(self.board) if odds == rolled]
-        if not spots:
-            spots = [index for index, odds in enumerate(self.board) if odds <= 20] or [0]
-            rolled = self.board[spots[0]]
-        index = random.choice(spots)
+        index = self.board.index(rolled)
         code = CODES[index]
         self.winner = {"index": index, "code": code, "odds": rolled}
         self.phase = "race"
@@ -418,8 +403,6 @@ class Table:
                 return "Betting is closed"
             if code not in CODES or type(amount) is not int or not 1 <= amount <= CELL_CAP or not 1 <= seat_id <= SEAT_COUNT:
                 return "That bet is not allowed"
-            if trial_on() and self.board[CODES.index(code)] > 20:
-                return "Trial only opens 3 to 20"
             seat = self.seats[seat_id - 1]
             have = seat["bets"].get(code, 0)
             if have >= CELL_CAP:

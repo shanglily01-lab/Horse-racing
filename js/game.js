@@ -170,7 +170,6 @@ const MESSAGES = {
   "This table waits for the countdown": "这桌要等倒计时结束才开跑",
   "This race is still on": "这局还没结束",
   "That bet is not allowed": "这个下注不行",
-  "Trial only opens 3 to 20": "试运行只开 3 到 20 倍",
   "1000 coins max on one cell": "一格最多 1000",
   "Can't claim now": "现在不能领取",
   "That invite code is wrong": "邀请码不对",
