@@ -1049,7 +1049,9 @@
       const payload = await api("/api/admin/ads");
       const all = payload.ok ? (payload.rows || []) : [];
       const sizes = payload.sizes || {};
-      const labels = { main: "赛道下方", foot: "下注区下方", sheet: "弹层" };
+      const labels = mobile
+        ? { main: "赛道下方", foot: "下注区下方", sheet: "弹层" }
+        : { main: "游戏区下方通栏", foot: "开奖记录后通栏", sheet: "弹层" };
       const rows = all.filter(row => row.slot.startsWith("mobile_") === mobile);
       const slots = {};
       const inherited = [];

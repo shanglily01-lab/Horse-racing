@@ -1134,6 +1134,10 @@ h1 {
 @media(min-width:900px) {
   .cabinet {display:grid;grid-template-columns:1.16fr 1fr;column-gap:24px;align-items:start}
   .auth-bar,.top,.callout,.recent,#network {grid-column:1/-1}
+  .cabinet > .ad {grid-column:1/-1;width:100%;margin-top:16px}
+  .cabinet > .ad-main {order:1}
+  .cabinet > .recent {order:2}
+  .cabinet > .ad-foot {order:3}
 }
 @media(max-width:899px){
   .cabinet {width:min(96%,560px);padding-top:10px}
