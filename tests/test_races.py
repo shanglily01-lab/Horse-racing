@@ -250,3 +250,10 @@ class RaceTests(unittest.TestCase):
         tail = feedback.player_request(self.token,{"before":page["rows"][-1]["id"]})
         self.assertEqual([row["content"] for row in tail["rows"]],["1","0"])
         self.assertFalse(tail["more"])
+
+    def test_real_account_with_legacy_bot_name(self):
+        msg, _, _ = accounts.register("bot01", "localfixture")
+        self.assertFalse(msg)
+        accounts.ensure_bots()
+        self.assertFalse(accounts.login("bot01", "localfixture")[0])
+        self.assertEqual(db.coins_of("bot01"), 500)

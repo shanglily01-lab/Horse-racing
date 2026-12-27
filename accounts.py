@@ -751,7 +751,7 @@ def ensure_bots():
             key = name.lower()
             legacy = f"bot{index + 1:02d}"
             stake = STAKES[index % len(STAKES)]
-            if legacy in users and key not in users:
+            if legacy in users and users[legacy].get("bot") and key not in users:
                 user = users.pop(legacy)
                 user["name"] = name
                 user["nickname"] = nick
