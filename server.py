@@ -358,7 +358,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return {"ok": False, "message": "这个操作不允许"}
             return {"ok": True, "message": "", **engine.odds_admin()}
         if path == "/api/admin/ads":
-            return {"ok": True, "message": "", "rows": ads.admin_rows()}
+            return {"ok": True, "message": "", "rows": ads.admin_rows(), "sizes": ads.SLOTS}
         if path == "/api/admin/ad":
             message, row = ads.save(
                 body.get("slot", ""),

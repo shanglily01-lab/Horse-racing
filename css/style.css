@@ -758,15 +758,15 @@ h1 {
   background: #1a140e;
 }
 .ad[hidden] { display: none; }
-.ad-main { height: 54px; }
-.ad-foot { height: 44px; }
-.ad-sheet { height: 40px; margin-top: 14px; }
+.ad-main { aspect-ratio: 1120 / 108; }
+.ad-foot { aspect-ratio: 1120 / 88; }
+.ad-sheet { aspect-ratio: 720 / 80; margin-top: 14px; }
 .ad-slide { position: absolute; inset: 0; display: block; }
 .ad-slide.in { animation: ad-in 0.4s ease; }
 .ad-slide.out { animation: ad-out 0.4s ease forwards; }
 @keyframes ad-in { from { transform: translateX(100%); } to { transform: none; } }
 @keyframes ad-out { to { transform: translateX(-100%); } }
-.ad-slide img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+.ad-slide img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 .play { margin-top: 10px; }
 .slip {
@@ -1138,7 +1138,6 @@ h1 {
 @media(max-width:899px){
   .cabinet {width:min(96%,560px);padding-top:10px}
   .play {margin-top:12px}
-  .ad-main {height:40px}
   .win-banner,.win-banner .lane {height:35px}
 }
 @media(max-width:560px){

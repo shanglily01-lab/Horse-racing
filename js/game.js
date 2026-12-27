@@ -2103,6 +2103,8 @@ function applySound() {
 const AD_MS = 5000;
 const adRows = { main: [], foot: [], sheet: [] };
 const adIndex = { main: 0, foot: 0, sheet: 0 };
+const mobileAds = window.matchMedia("(max-width: 899px)");
+let adSlots = {};
 
 function slotLive(el) {
   const mask = el.closest(".mask");
@@ -2119,8 +2121,10 @@ function mountAd(row, slide) {
     node.addEventListener("click", () => noteAd(row.id, "click"));
   }
   const img = document.createElement("img");
-  img.alt = "";
-  img.addEventListener("load", () => noteAd(row.id, "view"), { once: true });
+  img.alt = lang === "zh" ? "广告" : "Advertisement";
+  img.addEventListener("load", () => {
+    if (node.isConnected && !node.classList.contains("out")) noteAd(row.id, "view");
+  }, { once: true });
   img.src = row.src;
   node.appendChild(img);
   return node;
@@ -2161,6 +2165,7 @@ function paintSlot(slot, slide) {
     }
     el.hidden = false;
     const row = rows[adIndex[slot] % rows.length];
+    el.style.aspectRatio = row.width && row.height ? row.width + " / " + row.height : "";
     const current = el.querySelector(".ad-slide:not(.out)");
     if (current && sameAd(current, row)) return;
     if (slide && current) {
@@ -2190,17 +2195,26 @@ function releaseHiddenAds() {
   });
 }
 
+function selectAdSlots() {
+  for (const slot of Object.keys(adRows)) {
+    const mobile = adSlots["mobile_" + slot];
+    const rows = mobileAds.matches && Array.isArray(mobile) ? mobile : adSlots[slot];
+    if (adRows[slot] === rows) continue;
+    adRows[slot] = Array.isArray(rows) ? rows : [];
+    adIndex[slot] = 0;
+    paintSlot(slot, false);
+  }
+}
+if (mobileAds.addEventListener) mobileAds.addEventListener("change", selectAdSlots);
+else mobileAds.addListener(selectAdSlots);
+
 async function loadAds() {
   try {
     const response = await fetch("/api/ads");
     const payload = await response.json();
     if (!payload.ok) return;
-    const slots = payload.slots || {};
-    ["main", "foot", "sheet"].forEach((slot) => {
-      adRows[slot] = Array.isArray(slots[slot]) ? slots[slot] : [];
-      adIndex[slot] = 0;
-      paintSlot(slot, false);
-    });
+    adSlots = payload.slots || {};
+    selectAdSlots();
   } catch (err) {
     /* the board still works when the ad list cannot be loaded */
   }

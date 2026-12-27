@@ -70,7 +70,7 @@
     nav { display: flex; flex-direction: column; gap: 6px; margin-top: 22px; }
     nav button { text-align: left; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--paper); }
     nav button.on, nav button:hover { background: #213646; color: #ffe56a; }
-    main { padding: 22px 26px 40px; }
+    main { min-width: 0; padding: 22px 26px 40px; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
     header h2 { font-size: 22px; letter-spacing: 0.08em; }
     .online { color: var(--gold); font-size: 14px; font-weight: 700; letter-spacing: 0.04em; }
@@ -81,7 +81,16 @@
     .stat span { color: var(--muted); font-size: 13px; }
     .panel { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
     .panel + .panel { margin-top: 14px; }
-    .ad-thumb { width: 168px; height: 36px; object-fit: cover; object-position: center; background: #0d1822; border-radius: 4px; display: block; }
+    .ad-thumb { width: 168px; height: 36px; object-fit: contain; background: #0d1822; border-radius: 4px; display: block; }
+    .ad-devices { display:flex; gap:8px; margin-bottom:14px; }
+    .ad-devices button[aria-pressed=true] { color:var(--gold); border-color:currentColor; background:#ffce6810; }
+    #ad-new { margin-bottom:16px; }
+    #ad-new input[type=file] { padding:8px; }
+    #ad-new .ad-file { flex:2; min-width:min(100%,230px); }
+    #ad-preview { display:block; width:100%; max-width:560px; margin:12px 0; border-radius:6px; }
+    #ad-preview[hidden] { display:none; }
+    #ad-new .note { line-height:1.6; }
+    .ad-list table { min-width:920px; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
     .row label { margin: 0; flex: 1; min-width: 140px; }
     .row button { flex: none; }
@@ -1036,26 +1045,41 @@
         } else await paintOdds(root);
       });
     }
-    async function paintAds(root) {
+    async function paintAds(root, mobile = false) {
       const payload = await api("/api/admin/ads");
-      const rows = payload.ok ? (payload.rows || []) : [];
-      const slots = { main: "主广告 1120×108", foot: "底部 1120×88", sheet: "弹层 720×80" };
+      const all = payload.ok ? (payload.rows || []) : [];
+      const sizes = payload.sizes || {};
+      const labels = { main: "赛道下方", foot: "下注区下方", sheet: "弹层" };
+      const rows = all.filter(row => row.slot.startsWith("mobile_") === mobile);
+      const slots = {};
+      const inherited = [];
+      for (const [key, label] of Object.entries(labels)) {
+        const slot = mobile ? "mobile_" + key : key;
+        if (!sizes[slot]) continue;
+        const [w,h] = sizes[slot];
+        slots[slot] = label + " · " + w + "×" + h;
+        if (mobile && !rows.some(row => row.slot === slot) && all.some(row => row.slot === key && row.enabled)) inherited.push(label);
+      }
       const views = rows.reduce((sum, row) => sum + (Number(row.views) || 0), 0);
       const clicks = rows.reduce((sum, row) => sum + (Number(row.clicks) || 0), 0);
       root.innerHTML = `
+        <div class="ad-devices" role="group" aria-label="投放设备">
+          <button class="ghost" data-device="desktop" aria-pressed="${!mobile}">电脑端</button>
+          <button class="ghost" data-device="mobile" aria-pressed="${mobile}">手机端</button>
+        </div>
         <form class="panel" id="ad-new">
           <div class="row">
             <label>位置<select name="slot">
-              <option value="main">主广告 1120×108</option>
-              <option value="foot">底部广告 1120×88</option>
-              <option value="sheet">弹层广告 720×80</option>
+              ${Object.entries(slots).map(([id,label]) => `<option value="${id}">${label}</option>`).join("")}
             </select></label>
-            <label>图片<input name="file" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif" required></label>
+            <label class="ad-file">图片<input name="file" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif" required></label>
             <label>链接<input name="href" placeholder="https:// 可留空"></label>
             <label>排序<input name="sort" inputmode="numeric" value="0"></label>
           </div>
-          <p class="note">JPG、PNG 不超过 150KB。主广告和底部的 GIF 不超过 800KB，弹层 GIF 不超过 500KB。同一位置按排序轮播，每 5 秒换一张。没有广告时，页面上的广告位会隐藏。</p>
-          <p class="note">图片显示出来记 1 次浏览，点开链接记 1 次点击。点击率 = 点击 ÷ 浏览。轮播再次出现，或重新打开弹层，会再记一次浏览。</p>
+          <p class="note" id="ad-spec"></p>
+          <img id="ad-preview" hidden alt="上传预览">
+          <p class="note">${mobile ? "窗口宽度小于 900px 时优先使用手机素材。该位置全部关闭时隐藏，全部删除后恢复使用电脑素材。" : "窗口宽度达到 900px 时使用电脑素材。手机端未配置的位置也使用这里的素材。"} 同一位置每 5 秒轮播，按素材统计浏览和点击。</p>
+          ${inherited.length ? `<p class="note">正在沿用电脑素材的位置有${inherited.join("、")}，浏览和点击计入电脑素材。</p>` : ""}
           <p class="error" id="ad-error">${esc(payload.message || "")}</p>
           <button class="gold" type="submit">上传</button>
         </form>
@@ -1064,7 +1088,7 @@
           <div class="stat"><span>点击</span><b>${clicks}</b></div>
           <div class="stat"><span>点击率</span><b>${adRate(views, clicks)}</b></div>
         </div>
-        <div class="panel scroll"><table>
+        <div class="panel scroll ad-list"><table>
           <thead><tr><th>图片</th><th>位置</th><th>链接</th><th>排序</th><th>浏览</th><th>点击</th><th>点击率</th><th>状态</th><th></th></tr></thead>
           <tbody>${rows.map((row) => `<tr data-id="${esc(row.id)}">
             <td><img class="ad-thumb" alt="" src="${esc(row.src)}"></td>
@@ -1083,14 +1107,63 @@
           </tr>`).join("") || `<tr><td colspan="9">还没有广告</td></tr>`}
           </tbody>
         </table></div>`;
-      root.querySelector("#ad-new").addEventListener("submit", async (event) => {
+      root.querySelectorAll("[data-device]").forEach(button => {
+        button.onclick = () => {
+          const next = button.dataset.device === "mobile";
+          if (next !== mobile) paintAds(root, next);
+        };
+      });
+      const upload = root.querySelector("#ad-new");
+      const spec = root.querySelector("#ad-spec");
+      const preview = root.querySelector("#ad-preview");
+      const error = root.querySelector("#ad-error");
+      const input = upload.elements.file;
+      const position = upload.elements.slot;
+      const submit = upload.querySelector("button[type=submit]");
+      function updateSpec() {
+        const rules = sizes[position.value];
+        if (!rules) { submit.disabled = true; return; }
+        const [w,h,still,gif] = rules;
+        spec.textContent = `尺寸 ${w} × ${h} px · JPG / PNG ≤ ${still/1000} KB · GIF ≤ ${gif/1000} KB`;
+        preview.style.maxWidth = (w/2) + "px";
+        preview.hidden = true;
+        preview.removeAttribute("src");
+        input.value = "";
+        error.textContent = "";
+        submit.disabled = false;
+      }
+      if (payload.ok) updateSpec();
+      position.onchange = updateSpec;
+      input.onchange = async () => {
+        const file = input.files[0];
+        preview.hidden = true;
+        preview.removeAttribute("src");
+        error.textContent = "";
+        submit.disabled = true;
+        if (!file) return;
+        const rules = sizes[position.value];
+        const image = await readAdFile(file, rules, error);
+        if (!image || file !== input.files[0]) return;
+        preview.src = image;
+        try { await preview.decode(); } catch {
+          if (file === input.files[0]) error.textContent = "图片无法读取，请重新选择。";
+          return;
+        }
+        if (file !== input.files[0]) return;
+        if (preview.naturalWidth !== rules[0] || preview.naturalHeight !== rules[1]) {
+          error.textContent = `当前图片为 ${preview.naturalWidth}×${preview.naturalHeight}，需要 ${rules[0]}×${rules[1]} px。`;
+          return;
+        }
+        preview.hidden = false;
+        submit.disabled = false;
+      };
+      upload.addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
-        const error = root.querySelector("#ad-error");
+        if (preview.hidden || submit.disabled) return;
+        submit.disabled = true;
         error.textContent = "";
-        const file = form.querySelector('[name="file"]').files[0];
-        const image = await readAdFile(file, form.querySelector('[name="slot"]').value, error);
-        if (!image) return;
+        const image = preview.src;
         const result = await api("/api/admin/ad", {
           slot: form.querySelector('[name="slot"]').value,
           href: form.querySelector('[name="href"]').value,
@@ -1099,10 +1172,11 @@
           image,
         });
         if (!result.ok) {
+          submit.disabled = false;
           error.textContent = result.message || "上传失败";
           return;
         }
-        paintAds(root);
+        paintAds(root, mobile);
       });
       root.querySelectorAll("tbody button").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -1116,7 +1190,7 @@
               window.alert(result.message || "删除失败");
               return;
             }
-            paintAds(root);
+            paintAds(root, mobile);
             return;
           }
           const result = await api("/api/admin/ad", {
@@ -1130,7 +1204,7 @@
             window.alert(result.message || "保存失败");
             return;
           }
-          paintAds(root);
+          paintAds(root, mobile);
         });
       });
     }
@@ -1142,18 +1216,13 @@
       return `${(hits * 100 / seen).toFixed(1)}%`;
     }
 
-    function readAdFile(file, slot, error) {
-      const rules = {
-        main: { still: 150 * 1024, gif: 800 * 1024 },
-        foot: { still: 150 * 1024, gif: 800 * 1024 },
-        sheet: { still: 150 * 1024, gif: 500 * 1024 },
-      }[slot];
+    function readAdFile(file, rules, error) {
       if (!file || !rules) {
         error.textContent = "请上传图片";
         return Promise.resolve("");
       }
       const gif = /gif$/i.test(file.type) || /\.gif$/i.test(file.name);
-      const limit = gif ? rules.gif : rules.still;
+      const limit = rules[gif ? 3 : 2];
       if (file.size > limit) {
         error.textContent = `${gif ? "GIF" : "图片"}不能超过 ${Math.round(limit / 1000)}KB`;
         return Promise.resolve("");

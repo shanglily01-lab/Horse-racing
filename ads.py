@@ -17,6 +17,9 @@ SLOTS = {
     "main": (1120, 108, 150_000, 800_000),
     "foot": (1120, 88, 150_000, 800_000),
     "sheet": (720, 80, 150_000, 500_000),
+    "mobile_main": (720, 120, 150_000, 800_000),
+    "mobile_foot": (720, 100, 150_000, 800_000),
+    "mobile_sheet": (640, 96, 150_000, 500_000),
 }
 _ID = re.compile(r"[a-f0-9]{16}")
 _FILE = re.compile(r"[a-f0-9]{16}\.(gif|png|jpg)")
@@ -27,8 +30,14 @@ _seen_lock = threading.Lock()
 
 
 def public():
-    grouped = {slot: [] for slot in SLOTS}
-    for row in _rows("WHERE enabled=1"):
+    # Missing mobile key inherits desktop. An explicitly disabled slot stays empty.
+    grouped = {slot: [] for slot in SLOTS if not slot.startswith("mobile_")}
+    for row in _rows(""):
+        if row[1] not in SLOTS:
+            continue
+        grouped.setdefault(row[1], [])
+        if not row[4]:
+            continue
         item = _public_item(row)
         if item:
             grouped[row[1]].append(item)
@@ -183,7 +192,9 @@ def _public_item(row):
     path = ADS_DIR / f"{row[0]}.{row[5]}"
     if row[1] not in SLOTS or not path.is_file():
         return None
-    return {"id": row[0], "src": f"/ads/{row[0]}.{row[5]}", "href": _href(row[2]) or ""}
+    width, height = SLOTS[row[1]][:2]
+    return {"id": row[0], "src": f"/ads/{row[0]}.{row[5]}", "href": _href(row[2]) or "",
+            "width": width, "height": height}
 
 
 def _admin_item(row):
