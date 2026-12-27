@@ -1,6 +1,7 @@
 """SQLite file for the current game. The old MySQL th_* tables are not used."""
 
 import json
+from contextlib import contextmanager
 import os
 import sqlite3
 import tempfile
@@ -10,12 +11,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT / ".env"
-DB_FILE = ROOT / "data" / "racing.sqlite"
+DB_FILE = Path(os.environ.get("RACING_DB") or ROOT / "data" / "racing.sqlite")
 KEYS = ("MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_TIMEZONE")
 _ready = False
 _ready_lock = threading.Lock()
 
 SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        player TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined')),
+        created INTEGER NOT NULL,
+        reviewed INTEGER,
+        reviewer TEXT,
+        reward INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(player,content)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS feedback_queue ON feedback(status,id)",
+    "CREATE INDEX IF NOT EXISTS feedback_player ON feedback(player,id)",
     """
     CREATE TABLE IF NOT EXISTS account (
         name_key VARCHAR(32) NOT NULL PRIMARY KEY,
@@ -247,7 +263,36 @@ class _Conn:
         self._raw.rollback()
 
 
+_scope = threading.local()
+
+
+class _Borrowed(_Conn):
+    """Only the outer wallet transaction can commit or close this connection."""
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def commit(self):
+        pass
+
+
+@contextmanager
+def atomic():
+    ensure()
+    if getattr(_scope, "raw", None) is not None:
+        yield
+        return
+    with connect() as conn:
+        conn._raw.execute("BEGIN IMMEDIATE")
+        _scope.raw = conn._raw
+        try:
+            yield
+        finally:
+            _scope.raw = None
+
+
 def connect():
+    if getattr(_scope, "raw", None) is not None:
+        return _Borrowed(_scope.raw)
     DB_FILE.parent.mkdir(parents=True, exist_ok=True)
     raw = sqlite3.connect(DB_FILE, timeout=10)
     raw.execute("PRAGMA journal_mode=WAL").fetchone()
@@ -276,7 +321,8 @@ def ensure():
                 _ads_counters(cur)
                 _account_ip(cur)
             conn.commit()
-        _import_mysql_if_empty()
+        if not os.environ.get("RACING_DB"):
+            _import_mysql_if_empty()
         backfill_coin_ledger()
         enrich_coin_ledger()
         _ready = True
@@ -1232,6 +1278,7 @@ def delete_user(name_key):
             cur.execute("DELETE FROM account WHERE name_key=%s AND is_bot=0", (name_key,))
             changed = cur.rowcount
             if changed:
+                cur.execute("DELETE FROM feedback WHERE player=%s", (name_key,))
                 cur.execute("DELETE FROM coin_ledger WHERE user_name=%s", (name_key,))
         conn.commit()
     return changed > 0

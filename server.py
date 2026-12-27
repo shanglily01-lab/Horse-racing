@@ -12,6 +12,10 @@ import db
 import engine
 import pay
 import rooms
+import journal
+import feedback
+import operations
+import time
 import slips
 import visits
 
@@ -23,17 +27,32 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
+        asset = self.path.startswith("/assets/")
+        self.send_header("Cache-Control", "public, max-age=604800" if asset else "no-store")
         super().end_headers()
+
+    def send_head(self):
+        path = Path(self.translate_path(self.path)).resolve()
+        if path not in (ROOT, ROOT / "index.html", ROOT / "admin.html") and not (
+                path.is_file() and any(ROOT / folder in path.parents for folder in ("css","js","assets"))):
+            self.send_error(404)
+            return None
+        return super().send_head()
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/health":
+            self._json({"ok": time.time() - operations.status["tick"] < 10})
+            return
         if path == "/api/state":
             kicked = self._kicked_payload()
             if kicked:
                 self._json(kicked)
                 return
             room, key = self._player()
+            if self._token() and key.startswith("guest:"):
+                self._json({"ok": False, "expired": True})
+                return
             self._json(self._view(room, key))
             return
         if path == "/api/ads":
@@ -77,17 +96,10 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(kicked)
                 return
             room, key = self._player(body)
-            self._prepare(room)
-            if path == "/api/bet":
-                message = slips.bet(key, body.get("code", ""), body.get("amount", 0), room.table, room.id)
-            elif path == "/api/refund":
-                message = slips.refund(key, room.table, room.id)
-            elif path == "/api/close":
-                message = "This table waits for the countdown"
-            elif path == "/api/next":
-                message = room.table.next_round()
+            if path in ("/api/bet", "/api/refund"):
+                message = slips.change(key, body, room.table, path == "/api/refund")
             else:
-                message = slips.refill(key, room.table, room.id)
+                message = "This table waits for the countdown"
             if message == "Log in to get coins":
                 message = ""
                 ok = False
@@ -98,7 +110,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/api/pay/notify":
             self._pay_notify(body)
             return
-        elif path in ("/api/register", "/api/login", "/api/logout", "/api/me", "/api/profile", "/api/cash", "/api/checkin", "/api/recover"):
+        elif path in ("/api/register", "/api/login", "/api/logout", "/api/me", "/api/feedback", "/api/ledger", "/api/profile", "/api/cash", "/api/checkin", "/api/recover"):
             self._json(self._account(path, body))
             return
         elif path == "/api/ad/stat":
@@ -113,9 +125,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         else:
             self.send_error(404)
-
-    def _prepare(self, room):
-        bots.sync(room.table, room.id)
 
     def _token(self, body=None):
         header = self.headers.get("X-Token") or ""
@@ -151,15 +160,10 @@ class Handler(SimpleHTTPRequestHandler):
         return rooms.FLOOR.join(ident), ident
 
     def _view(self, room, key):
-        self._prepare(room)
-        if key and not str(key).startswith("guest:"):
-            accounts.ensure_start(key)
         payload = room.table.state()
         payload["feed"] = bots.feed(room.id)
         payload["table"] = room.id
-        payload = slips.apply(payload, key, room.id)
-        payload["recent"] = db.recent_for(key) if key and not str(key).startswith("guest:") else []
-        return payload
+        return slips.apply(payload, key)
 
     def _account(self, path, body):
         if path != "/api/logout":
@@ -176,6 +180,18 @@ class Handler(SimpleHTTPRequestHandler):
             accounts.clear_active()
             accounts.logout(body.get("token", ""))
             return {"ok": True, "message": "", "name": "", "token": "", "profile": None}
+        elif path == "/api/feedback":
+            return feedback.player_request(self._token(body), body)
+        elif path == "/api/ledger":
+            key = accounts.owner(body.get("token"))
+            if not key:
+                return {"ok": False, "message": "Log in to get coins"}
+            rows = db.coin_log(key, 100)
+            for row in rows:
+                note = row.pop("note")
+                if row["kind"] in ("bet", "refund", "win") and note.startswith("第"):
+                    row["race"] = note[1:].split("场")[0]
+            return {"ok": True, "rows": rows}
         elif path == "/api/profile":
             return self._profile(body)
         elif path == "/api/cash":
@@ -225,11 +241,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _checkin(self, body):
         token = body.get("token", "")
-        key = accounts.owner(token)
-        live = slips.medals(key)
-        message, profile = accounts.checkin(token, live)
-        if message == "" and profile is not None:
-            slips.set_coins(key, profile["coins"])
+        message, profile = accounts.checkin(token)
         return {"ok": message == "", "message": message, "name": "" if profile is None else profile["display"], "profile": profile}
 
     def _cash(self, body):
@@ -244,13 +256,9 @@ class Handler(SimpleHTTPRequestHandler):
                 **extra,
             }
         if body.get("action") == "withdraw":
-            key = accounts.owner(token)
-            live = slips.medals(key)
             message, profile, usdt = accounts.withdraw(
-                token, body.get("amount", 0), body.get("address", ""), bool(body.get("save")), live,
+                token, body.get("amount", 0), body.get("address", ""), bool(body.get("save")),
             )
-            if message == "" and profile is not None:
-                slips.set_coins(key, profile["coins"])
             return {
                 "ok": message == "",
                 "message": message,
@@ -258,11 +266,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "profile": profile,
                 "usdt": usdt,
             }
-        key = accounts.owner(token)
-        live = slips.medals(key)
-        message, profile = accounts.cash(token, body.get("action", ""), body.get("amount", 0), live)
-        if message == "" and profile is not None:
-            slips.set_coins(key, profile["coins"])
+        message, profile = accounts.cash(token, body.get("action", ""), body.get("amount", 0))
         return {"ok": message == "", "message": message, "name": "" if profile is None else profile["display"], "profile": profile}
 
     def _admin(self, path, body):
@@ -275,6 +279,8 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": True, "message": ""}
         if not accounts.admin_who(token):
             return {"ok": False, "message": "请重新登录"}
+        if path == "/api/admin/feedback":
+            return feedback.admin_request(token, body)
         if path == "/api/admin/password":
             message = accounts.admin_set_password(token, body.get("old", ""), body.get("password", ""))
             return {"ok": message == "", "message": message}
@@ -290,12 +296,10 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": True, "message": "", **payload}
         if path == "/api/admin/user":
             name = body.get("name", "")
-            live = self._admin_live(name)
             coins = body.get("coins", None)
             blocked = body.get("blocked", None)
-            message, row, changed, kick = accounts.admin_update_user(name, coins, blocked, live)
+            message, row, changed, kick = accounts.admin_update_user(name, coins, blocked)
             if message == "" and changed is not None:
-                slips.set_coins(name, changed)
                 accounts.remember_coins(changed)
             return {"ok": message == "", "message": message, "row": row}
         if path == "/api/admin/user/delete":
@@ -306,31 +310,16 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/admin/deposit":
             if body.get("action") == "confirm":
                 message, coins, key = accounts.admin_confirm_order(body.get("id", ""), accounts.active_name())
-                if message == "" and coins is not None:
-                    slips.set_coins(key, coins)
                 return {"ok": message == "", "message": message}
             if body.get("action") != "create":
                 return {"ok": False, "message": "这个操作不允许"}
             name = body.get("name", "")
-            live = self._admin_live(name)
-            message, coins = accounts.admin_credit(name, body.get("yuan", 0), body.get("channel", ""), live)
-            if message == "" and coins is not None:
-                slips.set_coins(name, coins)
+            message, coins = accounts.admin_credit(name, body.get("yuan", 0), body.get("channel", ""))
             return {"ok": message == "", "message": message}
         if path == "/api/admin/payouts":
             return {"ok": True, "message": "", "rows": accounts.admin_payouts()}
         if path == "/api/admin/payout":
-            name = ""
-            live = None
-            rows = accounts.admin_payouts()
-            for row in rows:
-                if row["id"] == body.get("id"):
-                    name = row["user"]
-                    live = self._admin_live(name)
-                    break
-            message, coins = accounts.admin_payout(body.get("id", ""), body.get("action", ""), name, live)
-            if message == "" and coins is not None:
-                slips.set_coins(name, coins)
+            message, coins = accounts.admin_payout(body.get("id", ""), body.get("action", ""))
             return {"ok": message == "", "message": message}
         if path == "/api/admin/checkins":
             return {"ok": True, "message": "", "rows": accounts.admin_checkins()}
@@ -345,19 +334,13 @@ class Handler(SimpleHTTPRequestHandler):
                     return {"ok": False, "message": "没有这张表"}
                 return {"ok": True, "message": "", **page}
             return {"ok": True, "message": "", **db.data_overview()}
-        if path == "/api/admin/data/save":
-            before = None
-            key = body.get("key")
-            values = body.get("values")
-            if body.get("table") == "account" and isinstance(key, dict) and isinstance(values, dict) and "coins" in values:
-                before = db.coins_of(key.get("name_key"))
-            message, applied = db.data_save(body.get("table"), body.get("key"), body.get("values"))
-            if message == "":
-                self._apply_account_edit(body.get("table"), body.get("key"), applied, before)
-            return {"ok": message == "", "message": message}
-        if path == "/api/admin/data/delete":
-            message = db.data_delete(body.get("table"), body.get("key"))
-            return {"ok": message == "", "message": message}
+        if path in ("/api/admin/data/save", "/api/admin/data/delete"):
+            with journal.wallet_lock, db.atomic():
+                if body.get("table") == "account" and path.endswith("delete"):
+                    return {"ok": False, "message": "请使用管理用户页面删除账户"}
+                return self._edit_data(path, body)
+        if path == "/api/admin/status":
+            return {"ok": True, **operations.status}
         if path == "/api/admin/online":
             return {"ok": True, "message": "", **rooms.FLOOR.snapshot()}
         if path == "/api/admin/odds":
@@ -390,8 +373,20 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": message == "", "message": message}
         return {"ok": False, "message": "这个操作不允许"}
 
-    def _admin_live(self, name):
-        return slips.medals(name)
+    def _edit_data(self, path, body):
+        if path == "/api/admin/data/save":
+            before = None
+            key = body.get("key")
+            values = body.get("values")
+            if body.get("table") == "account" and isinstance(key, dict) and isinstance(values, dict) and "coins" in values:
+                before = db.coins_of(key.get("name_key"))
+            message, applied = db.data_save(body.get("table"), body.get("key"), body.get("values"))
+            if message == "":
+                self._apply_account_edit(body.get("table"), body.get("key"), applied, before)
+            return {"ok": message == "", "message": message}
+        if path == "/api/admin/data/delete":
+            message = db.data_delete(body.get("table"), body.get("key"))
+            return {"ok": message == "", "message": message}
 
     def _apply_account_edit(self, table, key, applied, before=None):
         if table != "account" or not isinstance(key, dict) or not isinstance(applied, dict):
@@ -399,7 +394,6 @@ class Handler(SimpleHTTPRequestHandler):
         name = str(key.get("name_key") or "")
         if "coins" in applied:
             old = int(before) if before is not None else db.coins_of(name)
-            slips.set_coins(name, applied["coins"])
             db.log_coins(name, "admin", int(applied["coins"]) - old, int(applied["coins"]), "数据管理改金币")
             if accounts.active_name() == name.strip().lower():
                 accounts.remember_coins(applied["coins"])
@@ -425,8 +419,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if f"{body.get('payStatus') or ''}" == "SUCCESS":
             ok, coins, key = accounts.fulfill_order(body.get("mchOrderNo", ""), accounts.active_name())
-            if ok and coins is not None:
-                slips.set_coins(key, coins)
             if not ok:
                 self._text("FAIL", 500)
                 return
@@ -477,9 +469,11 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     db.ping()
+    journal.initialize()
     accounts.ensure_admin()
     accounts.ensure_bots()
-    server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     print("HORSE RACING http://127.0.0.1:8765")
+    operations.start()
     server.serve_forever()

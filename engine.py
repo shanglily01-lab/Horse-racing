@@ -1,6 +1,8 @@
 """Race rules taken from HorseCore, without the mutable odds table or the idle gaps."""
 
 import random
+import secrets
+import journal
 import threading
 import time
 from pathlib import Path
@@ -181,10 +183,7 @@ def _load_weights():
     with _weight_lock:
         if _weights_ready:
             return _custom
-        try:
-            found = db.load_odds_weights()
-        except Exception:
-            found = {}
+        found = db.load_odds_weights()
         _custom = _clean_weights(found)
         _weights_ready = True
         return _custom
@@ -283,12 +282,12 @@ def reset_tunable():
         _weights_ready = True
 
 
-def draw_odds():
+def draw_odds(tickets):
     """Pick the winning odds. Low odds come up more often."""
-    ticket = random.randrange(TICKET_TOTAL)
+    ticket = secrets.randbelow(TICKET_TOTAL)
     covered = 0
     last = None
-    for odds, count in active_tickets():
+    for odds, count in tickets:
         if count <= 0:
             continue
         covered += count
@@ -306,7 +305,8 @@ def fresh_board():
 
 
 class Table:
-    def __init__(self, persist_recent=True):
+    def __init__(self, persist_recent=True, room=1):
+        self.room = room
         self.lock = threading.Lock()
         self.persist_recent = persist_recent
         self.seats = [
@@ -325,9 +325,14 @@ class Table:
         self._open_round()
 
     def _open_round(self):
-        self.round_no += 1
+        board = fresh_board()
+        tickets = tuple(active_tickets())
+        self.round_no = journal.start(self.room, dict(zip(CODES, board)), tickets)
+        self.tickets = tickets
+        self.has_orders = False
+        self.paid = []
         self.phase = "bet"
-        self.board = fresh_board()
+        self.board = board
         self.winner = None
         self.lines = []
         self.bet_ends = time.monotonic() + BET_SECONDS
@@ -344,15 +349,17 @@ class Table:
             self._open_round()
 
     def _close(self):
-        rolled = draw_odds()
+        rolled = draw_odds(self.tickets)
         index = self.board.index(rolled)
         code = CODES[index]
+        journal.close(self.round_no, code, rolled)
         self.winner = {"index": index, "code": code, "odds": rolled}
         self.phase = "race"
         delay = 120 if code in ("3-5", "3-6") else FRAME_MS
         self.race_ends = time.monotonic() + FILM_FRAMES[code] * delay / 1000
 
     def _finish(self):
+        self.paid = journal.settle(self.round_no)
         code = self.winner["code"]
         odds = self.winner["odds"]
         lines = []
@@ -465,11 +472,11 @@ class Table:
             "round": self.round_no,
             "remain": round(remain, 2),
             "board": [
-                {"code": code, "odds": odds}
+                {"code": code, "odds": odds, "enabled": dict(self.tickets)[odds] > 0}
                 for code, odds in zip(CODES, self.board)
             ],
             "recent": list(self.recent),
-            "tickets": [[odds, count] for odds, count in active_tickets()],
+            "tickets": [[odds, count] for odds, count in self.tickets],
             "ticketTotal": TICKET_TOTAL,
             "cellCap": CELL_CAP,
             "seats": [
@@ -480,5 +487,5 @@ class Table:
         if self.winner is not None:
             payload["winner"] = self.winner
         if self.phase == "result":
-            payload["lines"] = self.lines
+            payload["lines"] = [line.copy() for line in self.lines]
         return payload

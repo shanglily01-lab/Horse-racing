@@ -121,12 +121,29 @@
       #view { overflow-x: auto; }
       table { min-width: 560px; }
     }
+    .metrics { display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px }
+    .metrics section,.panel,.card { background:#191b20;border:1px solid #423a2e;border-radius:14px }
+    .metrics section { padding:22px;color:#c9c2b4 }
+    .metrics strong { display:block;margin-top:12px;font-size:18px;color:#ffda81 }
+    .metrics .alert { color:#ff916c }
+    .app aside { background:#151619 }
+    .app nav button { border-radius:8px;padding:11px 14px }
+    .app nav button.on { background:#f6c45f;color:#18140b }
+    .app tbody tr:hover { background:#ffffff08 }
+    .app th { color:#efd196;background:#232225 }
+    .feedback-tools {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+    .feedback-tools select {width:auto;margin:0}
+    .feedback-item {background:#191b20;border:1px solid #ffffff20;border-radius:12px;margin:12px 0;padding:16px}
+    .feedback-item header {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0;font-size:14px}
+    .feedback-item p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:14px 0}
+    .feedback-item small {color:#c8beab}
+    .feedback-item button {margin-right:10px}
   </style>
 </head>
 <body>
   <div class="login" id="login-view">
     <form class="card" id="login-form">
-      <h1>赛马后台</h1>
+      <h1>JP · 赛马后台</h1>
       <p>注册用户、充值、提现、签到、邀请和数据。</p>
       <label>账号<input name="name" autocomplete="username" required></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
@@ -136,8 +153,10 @@
   </div>
   <div class="app" id="app" hidden>
     <aside>
-      <h1>赛马后台</h1>
+      <h1>JP · 赛马后台</h1>
       <nav>
+        <button type="button" data-view="status">运行监控</button>
+        <button type="button" data-view="feedback">意见箱</button>
         <button type="button" data-view="users">注册用户</button>
         <button type="button" data-view="coins">金币流水</button>
         <button type="button" data-view="manage">管理用户</button>
@@ -177,7 +196,7 @@
   </div>
   <script>
     const KEY = "horse-admin";
-    const TITLES = { users: "注册用户", coins: "金币流水", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", odds: "倍率概率", data: "数据管理" };
+    const TITLES = { feedback: "意见箱", status: "运行监控", users: "注册用户", coins: "金币流水", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", odds: "倍率概率", data: "数据管理" };
     const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
     let token = sessionStorage.getItem(KEY) || "";
     let view = "users";
@@ -209,7 +228,7 @@
       start: "注册赠送", invite: "邀请奖励", checkin: "每日签到", deposit: "充值",
       withdraw: "提现", payout_refund: "提现驳回", bet: "下注", win: "中奖",
       refund: "退注", refill: "补币", admin: "后台调整", restore: "补回起始金币",
-      adjust: "对齐余额",
+      adjust: "对齐余额", feedback: "意见采纳奖励",
     };
     function coinKind(kind) { return COIN_KINDS[kind] || kind || "—"; }
     function coinDelta(delta) {
@@ -358,7 +377,19 @@
       document.querySelectorAll("nav button").forEach((button) => button.classList.toggle("on", button.dataset.view === next));
       const root = document.querySelector("#view");
       root.innerHTML = "";
-      if (next === "users") await paintUsers(root);
+      if (next === "feedback") await paintFeedback(root);
+      else if (next === "status") {
+        const info = await api("/api/admin/status");
+        if (view !== next || !info.ok) return;
+        const cards = [["调度心跳", info.tick], ["最近备份", info.backup], ["自动对账", info.audit.checked]];
+        const counts = [["调度与维护异常",info.errors],["注单异常",info.audit.stakeErrors],["余额与最后流水不符",info.audit.balanceAlerts]];
+        root.innerHTML = '<div class="metrics">' +
+          cards.map(([title,n]) => `<section>${title}<strong>${n ? when(n) : "等待执行"}</strong></section>`).join("") +
+          counts.map(([title,n]) => `<section>${title}<strong class="${n ? "alert" : ""}">${n ?? "—"}</strong></section>`).join("") +
+          '</div><p class="note">每 5 分钟核对一次。余额差异需结合历史流水人工复核。异常数自进程启动累计。</p><button id="reload-status" class="ghost">刷新</button>';
+        root.querySelector("#reload-status").onclick = () => openView("status");
+      }
+      else if (next === "users") await paintUsers(root);
       else if (next === "coins") await paintCoins(root);
       else if (next === "manage") await paintManage(root);
       else if (next === "deposits") await paintDeposits(root);
@@ -369,6 +400,69 @@
       else if (next === "odds") await paintOdds(root);
       else if (next === "data") await paintData(root);
       else await paintVisits(root);
+    }
+
+    async function paintFeedback(root) {
+      root.innerHTML = `<div class="feedback-tools">
+        <select aria-label="审核状态"><option value="pending">待审核</option><option value="accepted">已采纳</option>
+          <option value="declined">未采纳</option><option value="all">全部意见</option></select>
+        <button class="ghost" id="feedback-reload">刷新</button>
+        <span class="note" role="status"></span></div>
+        <div id="feedback-rows"></div><button class="ghost" id="feedback-more" hidden>加载更多</button>`;
+      const filter = root.querySelector("select");
+      const rows = root.querySelector("#feedback-rows");
+      const note = root.querySelector("[role=status]");
+      const more = root.querySelector("#feedback-more");
+      const reload = root.querySelector("#feedback-reload");
+      const labels = {pending:"待审核",accepted:"已采纳",declined:"未采纳"};
+      let cursor = null;
+      let busy = false;
+      async function update(action = "list", id = null, append = false) {
+        if (busy) return;
+        busy = true;
+        filter.disabled = reload.disabled = more.disabled = true;
+        note.textContent = "处理中…";
+        try {
+          let message = "";
+          if (id) {
+            const result = await api("/api/admin/feedback", {action, id});
+            message = !result.ok ? result.message : result.reward
+              ? `意见 #${id} 已采纳，已发放 ${result.reward} 金币` : `意见 #${id} 未采纳`;
+          }
+          const data = await api("/api/admin/feedback", {status:filter.value, before:append ? cursor : null});
+          if (!data.ok) { note.textContent = data.message; return; }
+          if (!append) rows.replaceChildren();
+          for (const row of data.rows) {
+            const article = document.createElement("article");
+            article.className = "feedback-item";
+            article.innerHTML = `<header><strong>#${row.id} · ${esc(row.player)}</strong>
+              <small>${when(row.created)}</small><span class="tag ${row.reward ? "ok" : "wait"}">${labels[row.status]}</span></header>
+              <p>${esc(row.content)}</p>` + (row.status === "pending"
+              ? `<button class="gold" data-action="accept">采纳并奖励 ${data.reward} 金币</button><button class="ghost" data-action="decline">不采纳</button>`
+              : `<small>${esc(row.reviewer)} · ${when(row.reviewed)} · 奖励 ${row.reward} 金币</small>`);
+            article.querySelectorAll("button").forEach(button => {
+              button.onclick = () => {
+                const decision = button.dataset.action;
+                const prompt = decision === "accept" ? `采纳意见 #${row.id} 并向 ${row.player} 发放 ${data.reward} 金币？` : `确认不采纳意见 #${row.id}？`;
+                if (!busy && window.confirm(prompt)) update(decision, row.id);
+              };
+            });
+            cursor = row.id;
+            rows.append(article);
+          }
+          more.hidden = !data.more;
+          note.textContent = message;
+          if (!rows.childElementCount) rows.textContent = "暂无符合条件的意见";
+        } catch {
+          note.textContent = "网络异常，请刷新核对审核结果";
+        } finally {
+          busy = false;
+          filter.disabled = reload.disabled = more.disabled = false;
+        }
+      }
+      filter.onchange = reload.onclick = () => update();
+      more.onclick = () => update("list", null, true);
+      await update();
     }
 
     async function paintUsers(root) {
@@ -863,8 +957,8 @@
           <div class="stat"><span>当前</span><b>${modeText}</b></div>
         </div>
         <p class="note">${trial
-          ? `现在只开 3、4、5、8、10、20。这六项加起来必须是 ${pool}。盘面仍是原来的 15 档倍率，30 倍及以上会显示，但不会中。保存后，下一场封盘按新张数抽取。`
-          : `系统概率按 ${total} 张签计算。倍率不变。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。30 倍及以上保持系统张数。保存后，下一场封盘按新张数抽取。`}</p>
+          ? `现在只开 3、4、5、8、10、20。这六项加起来必须是 ${pool}。盘面仍是原来的 15 档倍率，30 倍及以上已禁用。保存后，仅新开场次使用新张数，已开场次保持不变。`
+          : `系统概率按 ${total} 张签计算。倍率不变。3、4、5、8、10、20 可以按活动改张数，六项加起来必须是 ${pool}。30 倍及以上保持系统张数。保存后，仅新开场次使用新张数，已开场次保持不变。`}</p>
         <p class="note" id="odds-sum"></p>
         <div class="panel"><table>
           <thead><tr><th>倍率</th><th>系统张数</th><th>系统概率</th><th>当前张数</th><th>当前概率</th><th>期望返还</th></tr></thead>

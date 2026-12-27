@@ -8,4 +8,6 @@ dist/
 venv/
 
 data/*
-!data/racing.sqlite
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

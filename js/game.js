@@ -1,13 +1,13 @@
 const ROW_SIZES = [5, 4, 3, 2, 1];
 const TEXT = {
   en: {
-    eyebrow: "QUINELLA", title: "HORSE RACING", login: "LOGIN", register: "REGISTER",
+    eyebrow: "JP / QUINELLA", title: "HORSE RACING", login: "LOGIN", register: "REGISTER",
     name: "NAME", password: "PASSWORD", noAccount: "If you don't have an account",
     haveAccount: "Already have an account", cancel: "CANCEL", save: "SAVE",
     clear: "CLEAR", next: "NEXT", claim: "Claim 500", coins: "COINS:",
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
     changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
-    remember: "Remember password",
+    remember: "Remember username",
     logout: "LOG OUT", language: "LANGUAGE", sound: "SOUND", joinTg: "JOIN", guide: "GUIDE",
     deposit: "DEPOSIT", withdraw: "WITHDRAW", invite: "INVITE FRIENDS", checkin: "DAILY CHECK-IN", rules: "RULES", close: "CLOSE",
     inviteCode: "INVITE CODE (OPTIONAL)", inviteBlank: "Leave blank if you have no code",
@@ -15,7 +15,7 @@ const TEXT = {
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
     checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
     stakeHint: "Bet size: 1–300",
-    last10: "LAST 10 ODDS", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
+    last10: "MY LAST 10 RACES", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
     registerReward: "Register to bet. New accounts get 500 coins.",
     loginToBet: "Log in to bet.",
@@ -67,13 +67,13 @@ const TEXT = {
     rulesHeadOdds: "ODDS", rulesHeadTickets: "TICKETS", rulesHeadChance: "CHANCE",
   },
   zh: {
-    eyebrow: "连赢", title: "赛马", login: "登录", register: "注册",
+    eyebrow: "JP / 连赢", title: "赛马", login: "登录", register: "注册",
     name: "名字", password: "密码", noAccount: "如果没有账号",
     haveAccount: "已有账号", cancel: "取消", save: "保存",
     clear: "撤回", next: "下一场", claim: "领取 500", coins: "金币:",
     nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
     changePassword: "修改密码", currentPassword: "当前密码", newPassword: "新密码", confirmPassword: "再输入一次",
-    remember: "记住密码",
+    remember: "记住用户名",
     logout: "登出", language: "语言", sound: "音效", joinTg: "加入TG群", guide: "游戏指导",
     deposit: "充值", withdraw: "提现", invite: "邀请好友", checkin: "每日签到", rules: "玩法规则", close: "关闭",
     inviteCode: "邀请码（选填）", inviteBlank: "没有邀请码可以不填",
@@ -295,10 +295,10 @@ let state = null;
 let audioRound = 0;
 let winRound = 0;
 let flashRound = 0;
-let serial = 0;
+
 let stateGen = 0;
 let lastSig = "";
-let leadBets = null;
+
 
 function seat() {
   return state.seats[0];
@@ -318,6 +318,10 @@ function clientToken() {
 function keepToken(token) {
   const value = String(token || "");
   if (!value) {
+    authGen++;
+    document.querySelector("#ledger").close();
+    document.querySelector("#feedback").close();
+    document.querySelector("#feedback-text").value = "";
     localStorage.removeItem("horse-token");
     sessionStorage.removeItem("horse-token");
     return;
@@ -339,11 +343,120 @@ function loggedIn() {
   return Boolean(clientToken()) || !document.querySelector("#auth-user").hidden;
 }
 
+const feedbackDialog = document.querySelector("#feedback");
+const feedbackText = document.querySelector("#feedback-text");
+const feedbackSend = document.querySelector("#feedback-send");
+const feedbackMore = document.querySelector("#feedback-more");
+const feedbackList = document.querySelector("#feedback-list");
+const feedbackMessage = document.querySelector("#feedback-message");
+let feedbackVersion = 0;
+let feedbackCursor = null;
+
+function countFeedback() {
+  document.querySelector("#feedback-count").textContent = feedbackText.value.length + " / 1000";
+  feedbackSend.disabled = !feedbackText.value.trim() || feedbackDialog.hasAttribute("aria-busy");
+}
+
+function openFeedback() {
+  const zh = lang === "zh";
+  document.querySelector("#feedback-title").textContent = zh ? "意见箱" : "Feedback";
+  document.querySelector("#feedback-info").textContent = zh
+    ? "每条意见被采纳后，系统将自动发放 50 金币。请勿填写密码或支付信息。"
+    : "Each accepted suggestion earns 50 coins. Leave out passwords and payment details.";
+  document.querySelector("#feedback-mine").textContent = zh ? "我的意见" : "My suggestions";
+  document.querySelector("#feedback-close").setAttribute("aria-label", t("close"));
+  feedbackText.placeholder = zh ? "你希望我们改进什么？" : "What could we improve?";
+  feedbackSend.textContent = zh ? "提交意见" : "Send feedback";
+  feedbackMore.textContent = zh ? "查看更多" : "Show more";
+  feedbackMore.hidden = true;
+  feedbackList.replaceChildren();
+  feedbackDialog.showModal();
+  feedbackText.focus();
+  loadFeedback();
+}
+
+async function loadFeedback(action = "list", before = null) {
+  const version = ++feedbackVersion;
+  const token = clientToken();
+  const zh = lang === "zh";
+  const sending = action === "submit";
+  feedbackDialog.setAttribute("aria-busy", "true");
+  feedbackMore.disabled = true;
+  feedbackText.readOnly = sending;
+  countFeedback();
+  feedbackMessage.textContent = zh ? "处理中…" : "Please wait…";
+  const data = await authPost("/api/feedback", { token, action, before,
+    content: sending ? feedbackText.value.trim() : undefined });
+  if (version !== feedbackVersion) return;
+  feedbackDialog.removeAttribute("aria-busy");
+  feedbackMore.disabled = false;
+  feedbackText.readOnly = false;
+  countFeedback();
+  if (!feedbackDialog.open || token !== clientToken()) return;
+  if (!data.ok) {
+    feedbackMessage.textContent = zh ? "操作失败，请检查登录状态和网络后重试。" : "Check your login and connection and try again.";
+    return;
+  }
+  feedbackMessage.textContent = !sending ? "" : data.duplicate
+    ? (zh ? "这条意见已提交，无需重复提交。" : "You already submitted this suggestion.")
+    : (zh ? "提交成功，等待审核。" : "Sent for review.");
+  if (sending) feedbackText.value = "";
+  countFeedback();
+  if (!before) feedbackList.replaceChildren();
+  const labels = zh ? {pending:"待审核", accepted:"已采纳", declined:"未采纳"}
+    : {pending:"Pending", accepted:"Accepted", declined:"Declined"};
+  for (const row of data.rows) {
+    const item = document.createElement("article");
+    const header = document.createElement("small");
+    const status = document.createElement("strong");
+    status.className = row.status;
+    status.textContent = labels[row.status] + (row.reward ? " +" + row.reward + (zh ? " 金币" : " coins") : "");
+    header.textContent = "#" + row.id + " · " + new Date(row.created * 1000).toLocaleDateString(zh ? "zh-CN" : "en-GB");
+    header.append(status);
+    const message = document.createElement("p");
+    message.textContent = row.content;
+    item.append(header, message);
+    feedbackList.append(item);
+    feedbackCursor = row.id;
+  }
+  if (!feedbackList.childElementCount) feedbackList.textContent = zh ? "暂无意见" : "No suggestions yet";
+  feedbackMore.hidden = !data.more;
+}
+
+feedbackText.addEventListener("input", countFeedback);
+feedbackMore.addEventListener("click", () => loadFeedback("list", feedbackCursor));
+document.querySelector("#feedback-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!feedbackSend.disabled) loadFeedback("submit");
+});
+
+async function openLedger() {
+  const dialog = document.querySelector("#ledger");
+  const box = document.querySelector("#ledger-body");
+  const zh = lang === "zh";
+  const token = clientToken();
+  document.querySelector("#ledger-title").textContent = zh ? "最近 100 笔金币流水" : "Last 100 transactions";
+  box.textContent = zh ? "正在同步…" : "Syncing…";
+  dialog.showModal();
+  const data = await authPost("/api/ledger", {token});
+  if (!dialog.open || clientToken() !== token) return;
+  if (!data.ok) { box.textContent = say(data.message || "Try again"); return; }
+  const names = {bet:"下注", refund:"退注", win:"派彩", start:"注册", checkin:"签到", invite:"邀请",
+    admin:"调整",deposit:"充值",withdraw:"提现",payout_refund:"退回",refill:"补币"};
+  box.innerHTML = data.rows.map(row => {
+    const kind = row.kind === "feedback" ? (zh ? "意见采纳奖励" : "Feedback reward")
+      : zh ? names[row.kind] || row.kind : row.kind;
+    const stamp = new Date(row.time * 1000).toLocaleString(zh ? "zh-CN" : "en-GB");
+    return `<div class="entry"><div>${escapeHtml(kind)} ${row.race ? "#" + escapeHtml(row.race) : ""}
+      <small>${stamp}</small></div><div>${signedCoins(row.delta)}
+      <small>${zh ? "余额" : "Balance"} ${row.balance}</small></div></div>`;
+  }).join("") || (zh ? "暂无记录" : "No transactions");
+}
+
 function paintGuideButton() {
   const button = document.querySelector("#guide-btn");
   if (!button) return;
-  button.hidden = loggedIn();
-  if (button.hidden) closeGuide();
+  button.hidden = false;
 }
 
 function paintGuestEntry() {
@@ -378,72 +491,51 @@ function betSum(bets) {
   return Object.keys(bets || {}).reduce((sum, code) => sum + (Number(bets[code]) || 0), 0);
 }
 
-function rememberLead() {
-  if (!state || state.phase !== "bet") {
-    leadBets = null;
-    return;
-  }
-  const mine = seat();
-  leadBets = { round: state.round, bets: Object.assign({}, mine.bets), medals: mine.medals };
-}
+let submitting = false;
+let failures = 0;
+let deadline = 0;
 
-function undoBet(code, amount) {
-  if (!state || state.phase !== "bet") return;
-  const back = Math.max(0, Number(amount) || 0);
-  if (!back) return;
-  const mine = seat();
-  const have = mine.bets[code] || 0;
-  const left = have - Math.min(have, back);
-  if (left > 0) mine.bets[code] = left;
-  else delete mine.bets[code];
-  mine.medals += Math.min(have, back);
-  rememberLead();
-  stampBet(code);
-  paintCoins(mine.medals);
+function connection(ok) {
+  failures = ok ? 0 : failures + 1;
+  const el = document.querySelector("#network");
+  el.hidden = ok;
+  el.textContent = lang === "zh" ? "连接中断，正在同步… 请核对注单" : "Reconnecting… Check your slip before retrying.";
 }
 
 async function post(url, body) {
-  const mine = ++serial;
-  stateGen += 1;
-  const payloadBody = Object.assign({}, body || {});
-  if (!payloadBody.token) payloadBody.token = clientToken();
-  const betting = url === "/api/bet";
-  let payload = null;
+  if (submitting || failures || !state || state.phase !== "bet" || performance.now() >= deadline) return;
+  submitting = true;
+  const token = clientToken();
+  const auth = authGen;
+  stateGen++;
+  boardEl.setAttribute("aria-busy", "true");
   try {
     const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Token": payloadBody.token, "X-Client": clientId() },
-      body: JSON.stringify(payloadBody),
+      method: "POST", signal: AbortSignal.timeout(8000),
+      headers: { "Content-Type": "application/json", "X-Token": token, "X-Client": clientId() },
+      body: JSON.stringify({ ...body, token, round: state.round, request: crypto.randomUUID() })
     });
-    payload = await response.json();
-  } catch (error) {
-    if (betting) undoBet(payloadBody.code, payloadBody.amount);
-    return;
+    const payload = await response.json();
+    if (auth !== authGen || kickAside(payload, token)) return;
+    note = payload.message || "";
+    apply(payload.state);
+    if (payload.ok && url === "/api/bet") playBetDing();
+  } catch {
+    connection(false);
+  } finally {
+    boardEl.removeAttribute("aria-busy");
+    submitting = false;
+    stateGen++;
+    refresh();
   }
-  if (betting && !payload.ok) undoBet(payloadBody.code, payloadBody.amount);
-  if (mine !== serial) return;
-  if (kickAside(payload, payloadBody.token)) return;
-  if (payload.message === "Log in to get coins") payload.message = "";
-  note = payload.message || "";
-  apply(payload.state);
 }
 
 function apply(next) {
-  if (leadBets && next && next.seats && next.seats[0] && next.phase === "bet" && next.round === leadBets.round) {
-    const remote = next.seats[0];
-    if (betSum(remote.bets) < betSum(leadBets.bets)) {
-      remote.bets = Object.assign({}, leadBets.bets);
-      remote.medals = leadBets.medals;
-    } else {
-      leadBets = null;
-    }
-  } else {
-    leadBets = null;
-  }
+  deadline = performance.now() + next.remain * 1000;
   const previous = state;
-  rememberRace(next);
-  next.recent = fuseRecent(readRecent(), next.recent, next.table || 1, next);
+  next.recent = (next.recent || []).map(row => ({ ...row, id: `${next.table}-${row.round}` }));
   state = next;
+  if (!rulesMask.hidden && previous?.round !== state.round) paintRules();
   if (next.phase === "bet" || (next.phase === "race" && Number(next.remain) > 0.35)) {
     leftFinishRound = 0;
     if (next.phase === "bet") window.clearTimeout(leaveTimer);
@@ -506,6 +598,7 @@ function leaveFinish() {
   finishEl.hidden = true;
   finishEl.innerHTML = "";
   finishEl.classList.remove("flash");
+  stopMovie();
   filmEl.onload = null;
   if (filmEl.dataset.file !== "gate.png") {
     filmEl.dataset.file = "gate.png";
@@ -713,47 +806,31 @@ function playWinFx(amount) {
   winSounds.fireworksB.play().catch(() => {});
 }
 
-const FILM_MS = {
-  "1-2": 26130, "1-3": 25740, "1-4": 26130, "1-5": 25870, "1-6": 26000,
-  "2-3": 25480, "2-4": 26000, "2-5": 25480, "2-6": 26260,
-  "3-4": 26260, "3-5": 24120, "3-6": 24480,
-  "4-5": 25610, "4-6": 26000, "5-6": 25740,
-};
-const filmBlob = {};
-const filmData = {};
+const movie = document.querySelector("#movie");
 
-function preloadFilms() {
-  if (preloadFilms.started) return;
-  preloadFilms.started = true;
-  const codes = Object.keys(FILM_MS);
-  let cursor = 0;
-  function pump() {
-    if (cursor >= codes.length) return;
-    const code = codes[cursor];
-    cursor += 1;
-    fetch(`assets/races/${code}.gif`).then((res) => {
-      if (!res.ok) throw new Error("film");
-      return res.blob();
-    }).then((blob) => {
-      filmData[code] = blob;
-      const url = URL.createObjectURL(blob);
-      filmBlob[code] = url;
-      const warm = new Image();
-      warm.decoding = "async";
-      warm.src = url;
-      if (warm.decode) warm.decode().catch(() => {});
-    }).catch(() => {}).finally(pump);
-  }
-  pump();
-  pump();
-  pump();
-  pump();
+function stopMovie() {
+  if (movie.hidden) return;
+  movie.hidden = true;
+  movie.onerror = movie.onloadedmetadata = null;
+  movie.pause();
+  movie.removeAttribute("src");
+  movie.load();
 }
 
-function raceFilmSrc(code) {
-  const blob = filmData[code];
-  if (!blob) return `assets/races/${code}.gif`;
-  return URL.createObjectURL(blob);
+function playMovie(code, key) {
+  const fallback = () => {
+    if (movie.hidden || filmKey() !== key || state.phase !== "race") return;
+    stopMovie();
+    filmEl.src = `assets/races/${code}.gif`;
+  };
+  movie.hidden = false;
+  movie.onerror = fallback;
+  movie.onloadedmetadata = () => {
+    if (filmKey() !== key) return;
+    movie.currentTime = Math.max(0, movie.duration - (deadline - performance.now()) / 1000);
+    movie.play().catch(fallback);
+  };
+  movie.src = `assets/races/${code}.mp4`;
 }
 let filmHold = "";
 let filmTimer = 0;
@@ -769,8 +846,7 @@ function holdFinish() {
   if (!state || !state.winner || state.phase === "bet") return;
   filmHold = filmKey();
   if (state.phase !== "result") scheduleLeave(4200);
-  rememberRace(state, true);
-  state.recent = readRecent();
+
   syncFilm();
   showFinish();
   renderRecent();
@@ -817,7 +893,7 @@ function syncFilm() {
   const key = filmKey();
   const racing = state.phase === "race" && state.remain > 0.35 && filmHold !== key;
   if (!racing && (state.phase === "bet" || leftFinishRound === state.round)) {
-    preloadFilms();
+    stopMovie();
     filmHold = "";
     window.clearTimeout(filmTimer);
     stillEl.hidden = true;
@@ -839,9 +915,9 @@ function syncFilm() {
     filmEl.onload = null;
     filmEl.dataset.file = file;
     filmEl.dataset.play = play;
-    filmEl.src = raceFilmSrc(code);
+    playMovie(code, key);
     window.clearTimeout(filmTimer);
-    const wait = Math.max(0, (FILM_MS[code] || 26000) - 200);
+    const wait = Math.max(0, state.remain * 1000 - 200);
     filmTimer = window.setTimeout(() => {
       if (!state || state.phase === "bet" || filmKey() !== key) return;
       holdFinish();
@@ -850,37 +926,8 @@ function syncFilm() {
   }
   if (!code) return;
   filmHold = key;
+  stopMovie();
   showStill(code);
-}
-
-function recentKey() {
-  const name = profile && profile.name;
-  return name ? String(name).toLowerCase() : "";
-}
-
-function readRecent() {
-  const key = recentKey();
-  if (!key) return [];
-  try {
-    const all = JSON.parse(localStorage.getItem("horse-recent") || "{}");
-    const rows = all[key];
-    return Array.isArray(rows) ? rows.slice(0, 10) : [];
-  } catch (error) {
-    return [];
-  }
-}
-
-function saveRecent(rows) {
-  const key = recentKey();
-  if (!key) return;
-  let all = {};
-  try {
-    all = JSON.parse(localStorage.getItem("horse-recent") || "{}");
-  } catch (error) {
-    all = {};
-  }
-  all[key] = rows.slice(0, 10);
-  localStorage.setItem("horse-recent", JSON.stringify(all));
 }
 
 function raceScore(next) {
@@ -896,96 +943,6 @@ function raceScore(next) {
     won = Math.max(won, Number(line.won) || 0);
   }
   return { bet, won };
-}
-
-function rememberRace(next, finished) {
-  const key = recentKey();
-  if (!key || !next || !next.winner) return;
-  const ended = finished || next.phase === "result" || (next.phase === "race" && Number(next.remain) <= 0.35);
-  if (!ended) return;
-  const id = `${next.table || 1}-${next.round}`;
-  const rows = readRecent();
-  const { bet, won } = raceScore(next);
-  const existing = rows.find((row) => row.id === id);
-  if (existing) {
-    let changed = false;
-    if (existing.code !== next.winner.code || Number(existing.odds) !== Number(next.winner.odds)) {
-      existing.code = next.winner.code;
-      existing.odds = next.winner.odds;
-      existing.bet = bet;
-      existing.won = won;
-      changed = true;
-    } else if (won > (Number(existing.won) || 0)) {
-      existing.won = won;
-      if (bet > 0) existing.bet = bet;
-      changed = true;
-    } else if (bet > (Number(existing.bet) || 0)) {
-      existing.bet = bet;
-      changed = true;
-    }
-    const index = rows.indexOf(existing);
-    if (index > 0) {
-      rows.splice(index, 1);
-      rows.unshift(existing);
-      changed = true;
-    }
-    if (changed) saveRecent(rows);
-    return;
-  }
-  if (bet === 0 && won === 0 && next.phase !== "result") return;
-  rows.unshift({ id, code: next.winner.code, odds: next.winner.odds, bet, won });
-  saveRecent(rows);
-}
-
-function fuseRecent(local, remote, table, current) {
-  const localRows = Array.isArray(local) ? local : [];
-  const rows = [];
-  const seen = new Set();
-  let changed = false;
-  (Array.isArray(remote) ? remote : []).forEach((row) => {
-    if (!row || row.round == null) return;
-    const id = `${table || 1}-${row.round}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    const prev = localRows.find((item) => item && item.id === id);
-    let code = row.code;
-    let odds = row.odds;
-    let bet = Number(row.bet) || 0;
-    let won = Number(row.won) || 0;
-    if (prev && prev.code === code && Number(prev.odds) === Number(odds)) {
-      const prevWon = Number(prev.won) || 0;
-      const prevBet = Number(prev.bet) || 0;
-      if (prevWon > won) {
-        won = prevWon;
-        if (prevBet > 0) bet = prevBet;
-      } else if (won === prevWon && prevBet > bet) {
-        bet = prevBet;
-      }
-    }
-    const next = { id, code, odds, bet, won };
-    rows.push(next);
-    if (!prev || prev.code !== next.code || Number(prev.odds) !== Number(next.odds) || Number(prev.bet) !== next.bet || Number(prev.won) !== next.won) {
-      changed = true;
-    }
-  });
-  if (current && current.winner) {
-    const ended = current.phase === "result" || (current.phase === "race" && Number(current.remain) <= 0.35);
-    const id = `${table || 1}-${current.round}`;
-    if (ended && !seen.has(id)) {
-      const prev = localRows.find((item) => item && item.id === id);
-      if (prev) {
-        rows.unshift(Object.assign({}, prev));
-        seen.add(id);
-        changed = true;
-      }
-    }
-  }
-  const trimmed = (rows.length ? rows : localRows).slice(0, 10);
-  const before = localRows.map((row) => row && row.id).join(",");
-  const after = trimmed.map((row) => row && row.id).join(",");
-  if (before !== after) changed = true;
-  if (changed) saveRecent(trimmed);
-  return trimmed;
 }
 
 function recentRound(row) {
@@ -1007,11 +964,11 @@ function renderRecent() {
   const rows = recent.map((row) => {
     const bet = row.bet || 0;
     const won = row.won || 0;
-    return `<p><span>${recentRound(row)}</span><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span></p>`;
+    return `<p><span>${recentRound(row)}</span><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span><span>${signedCoins(won-bet)}</span></p>`;
   }).join("");
   box.innerHTML = `
     <span>${t("last10")}</span>
-    <p class="head"><span>${t("roundCol")}</span><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span></p>
+    <p class="head"><span>${t("roundCol")}</span><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span><span>${lang === "zh" ? "净额" : "Net"}</span></p>
     ${rows}`;
 }
 
@@ -1030,7 +987,7 @@ function guestBetHint() {
 
 function betCallout() {
   if (!clientToken()) return guestBetHint();
-  const seconds = Math.max(0, Math.ceil(state.remain || 0));
+  const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
   if (seconds === 1) return t("closingSoonOne");
   if (seconds <= 10) return t("closingSoon").replace("{n}", seconds);
   return t("tapToBet").replace("{n}", stake);
@@ -1104,7 +1061,8 @@ function render() {
   renderRecent();
 
   document.querySelector("#refund").hidden = phase !== "bet";
-  document.querySelector("#next").hidden = phase === "bet" || state.phase !== "result";
+  document.querySelector("#menu-balance").textContent = seat().medals;
+  document.querySelector("#total-stake").textContent = betSum(seat().bets);
   document.querySelector("#refill").hidden = true;
 }
 
@@ -1117,13 +1075,13 @@ function adoptPurse(coins) {
   if (!Number.isFinite(amount) || !state || !state.seats || !state.seats[0]) return;
   const mine = state.seats[0];
   if (betSum(mine.bets) > 0) return;
-  leadBets = null;
   mine.medals = amount;
   paintCoins(amount);
   render();
 }
 
 async function refresh() {
+  if (submitting) return;
   if (stateBusy) {
     refreshQueued = true;
     return;
@@ -1133,12 +1091,25 @@ async function refresh() {
   const auth = authGen;
   const token = clientToken();
   try {
-    const response = await fetch("/api/state", { headers: { "X-Token": token, "X-Client": clientId() } });
+    const response = await fetch("/api/state", { signal: AbortSignal.timeout(6000), headers: { "X-Token": token, "X-Client": clientId() } });
     const next = await response.json();
     if (mine !== stateGen || auth !== authGen) return;
     if (kickAside(next, token)) return;
+    if (next.expired) {
+      if (token === clientToken()) {
+        keepToken("");
+        showUser("");
+        paintGuestEntry();
+        note = lang === "zh" ? "会话过期，请重新登录" : "Session expired. Please sign in again.";
+        refreshQueued = true;
+      }
+      return;
+    }
     apply(next);
+    connection(true);
   } catch (error) {
+    connection(false);
+    console.warn("State sync", error);
   } finally {
     stateBusy = false;
     if (refreshQueued) {
@@ -1159,7 +1130,7 @@ function paintTimer() {
     stopWarn();
     return;
   }
-  const seconds = Math.max(0, Math.ceil(state.remain));
+  const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
   el.hidden = false;
   num.textContent = String(seconds);
   unit.textContent = t("secLeft");
@@ -1172,7 +1143,7 @@ function paintTimer() {
 function cellClass(cell) {
   const mine = seat().bets[cell.code] || 0;
   const win = state.phase === "result" && !pastFinish() && state.winner && state.winner.code === cell.code;
-  return [mine ? "active" : "", win ? "win" : ""].filter(Boolean).join(" ");
+  return [cell.enabled === false ? "unavailable" : "", mine ? "active" : "", win ? "win" : ""].filter(Boolean).join(" ");
 }
 
 const CHEERS = [
@@ -1208,7 +1179,7 @@ function paintBanner() {
   const crowd = feed.filter((row) => Number(row.round) === showRound);
   const mine = mineRace && mineRace.won > 0 && mineRound === showRound ? mineRace : null;
   const wins = crowd.concat(mine ? [mine] : []);
-  if (!wins.length) return;
+  if (!wins.length) { el.hidden = true; el.dataset.sig = ""; return; }
   const name = (profile && (profile.display || profile.name)) || t("someone");
   const sig = `${lang}|${name}|${showRound}|${wins.map((row) => `${row.name || ""}:${row.won}`).join(",")}`;
   if (el.dataset.sig === sig) return;
@@ -1227,7 +1198,7 @@ function paintBanner() {
     const mark = cheer(row.won, index);
     const who = row.name || name;
     const text = t("bannerWon").replace("{name}", who).replace("{n}", row.won);
-    const mine = mineName && who === mineName ? " mine" : "";
+    const mine = !row.bot && mineName && who === mineName ? " mine" : "";
     return `<span class="hit hit-${mark.tier}${mine}"><span class="icons">${mark.icons}</span><span class="words">${escapeHtml(text)}</span></span>`;
   }).join("");
   el.innerHTML = `<span class="ticker"><span class="lane">${html}</span><span class="lane">${html}</span></span>`;
@@ -1237,14 +1208,14 @@ function paintBanner() {
 }
 
 function paintBoard() {
-  const key = state.board.map((cell) => `${cell.code}:${cell.odds}`).join(",");
+  const key = state.board.map((cell) => `${cell.code}:${cell.odds}:${cell.enabled}`).join(",");
   const table = boardEl.querySelector("table");
   if (!table || boardEl.dataset.board !== key) {
     let cursor = 0;
     const rows = ROW_SIZES.map((size, row) => {
       const cells = state.board.slice(cursor, cursor + size).map((cell) => {
         const mine = seat().bets[cell.code] || 0;
-        return `<td class="${cellClass(cell)}" data-key="${cell.code}"><span class="pair">${cell.code}</span><b>${cell.odds}</b>${mine ? `<i>${mine}</i>` : ""}</td>`;
+        return `<td class="${cellClass(cell)}" role="button" tabindex="${cell.enabled ? 0 : -1}" aria-disabled="${!cell.enabled}" data-key="${cell.code}"><span class="pair">${cell.code}</span><b>${cell.enabled ? cell.odds : "—"}</b>${mine ? `<i>${mine}</i>` : ""}</td>`;
       }).join("");
       cursor += size;
       return `<tr><td class="row-no"><span>${row + 1}</span></td>${cells}</tr>`;
@@ -1293,24 +1264,12 @@ function paintStake() {
   paintHints();
 }
 
-function stampBet(code) {
-  const td = boardEl.querySelector(`td[data-key="${code}"]`);
-  if (!td || !state) return;
-  const cell = (state.board || []).find((item) => item.code === code) || { code };
-  td.className = cellClass(cell);
-  const mine = seat().bets[code] || 0;
-  let badge = td.querySelector("i");
-  if (mine) {
-    if (!badge) {
-      badge = document.createElement("i");
-      td.appendChild(badge);
-    }
-    badge.textContent = String(mine);
-  } else if (badge) {
-    badge.remove();
+boardEl.addEventListener("keydown", event => {
+  if (event.target.matches("td[data-key]") && ["Enter"," "].includes(event.key)) {
+    event.preventDefault();
+    event.target.click();
   }
-}
-
+});
 boardEl.addEventListener("mousedown", (event) => {
   if (event.target.closest("td")) event.preventDefault();
 });
@@ -1321,7 +1280,7 @@ boardEl.addEventListener("click", (event) => {
     return;
   }
   const cell = event.target.closest("td[data-key]");
-  if (!cell || !state || state.phase !== "bet") return;
+  if (!cell || !state || state.phase !== "bet" || cell.classList.contains("unavailable")) return;
   if (!clientToken()) {
     openGuestAuth();
     return;
@@ -1342,29 +1301,16 @@ boardEl.addEventListener("click", (event) => {
   }
   const cost = Math.min(stake, cap - have, purse);
   const mine = seat();
-  mine.bets[code] = have + cost;
-  mine.medals = purse - cost;
-  rememberLead();
-  stampBet(code);
-  paintCoins(mine.medals);
-  playBetDing();
   post("/api/bet", { seat: mine.id, code, amount: cost });
 });
 
 document.querySelector("#refund").addEventListener("click", () => {
-  leadBets = null;
   post("/api/refund", { seat: seat().id });
 });
-document.querySelector("#next").addEventListener("click", () => post("/api/next"));
-document.querySelector("#refill").addEventListener("click", () => post("/api/refill", { seat: seat().id }));
-
 document.addEventListener("pointerdown", () => {
   if (!soundOn) return;
   unlockWinSounds();
 }, { once: true });
-
-refresh();
-setInterval(refresh, 400);
 
 const TOKEN_KEY = "horse-token";
 const authMask = document.querySelector("#auth-mask");
@@ -1500,8 +1446,7 @@ function showUser(next) {
   paintAvatar(profile && profile.avatar);
   if (!name) userMenu.hidden = true;
   if (state) {
-    rememberRace(state);
-    state.recent = readRecent();
+    if (!name) state.recent = [];
     paintBanner();
     renderRecent();
   }
@@ -1547,19 +1492,20 @@ function setAuthMode(mode) {
 function rememberedLogin() {
   try {
     const saved = JSON.parse(localStorage.getItem("horse-login") || "null");
-    if (!saved || !saved.name || !saved.password) return null;
-    return { name: String(saved.name), password: String(saved.password) };
+    if (!saved?.name) return null;
+    if (saved.password) storeLogin(saved.name, true);
+    return { name: String(saved.name) };
   } catch (error) {
     return null;
   }
 }
 
-function storeLogin(name, password, remember) {
+function storeLogin(name, remember) {
   if (!remember) {
     localStorage.removeItem("horse-login");
     return;
   }
-  localStorage.setItem("horse-login", JSON.stringify({ name: String(name || ""), password: String(password || "") }));
+  localStorage.setItem("horse-login", JSON.stringify({ name: String(name || "") }));
 }
 
 function openGuestAuth() {
@@ -1573,7 +1519,7 @@ function openAuth(mode) {
   const saved = mode === "login" ? rememberedLogin() : null;
   if (saved) {
     authForm.name.value = saved.name;
-    authForm.password.value = saved.password;
+    authForm.password.value = "";
     box.checked = true;
   } else {
     box.checked = false;
@@ -1605,12 +1551,13 @@ function kickAside(payload, token) {
 }
 
 async function authPost(url, body) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}),
-  });
   try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(15000),
+    });
     const payload = await response.json();
     kickAside(payload, (body && body.token) || "");
     return payload;
@@ -1623,11 +1570,11 @@ document.querySelector("#login").addEventListener("click", () => openAuth(docume
 document.querySelector("#auth-switch").addEventListener("click", () => {
   const next = authMode === "recover" ? "login" : (authMode === "register" ? "login" : "register");
   const saved = rememberedLogin();
-  const carried = saved && authForm.name.value === saved.name && authForm.password.value === saved.password;
+  const carried = saved && authForm.name.value === saved.name && !authForm.password.value;
   setAuthMode(next);
   if (next === "login" && saved && !authForm.name.value) {
     authForm.name.value = saved.name;
-    authForm.password.value = saved.password;
+    authForm.password.value = "";
     document.querySelector("#remember-password").checked = true;
   } else if (next !== "login" && carried) {
     authForm.name.value = "";
@@ -1826,11 +1773,6 @@ async function saveProfile() {
       profileError.textContent = say(payload.message || "Try again");
       return;
     }
-    const saved = rememberedLogin();
-    const account = profile && profile.name;
-    if (saved && account && saved.name.toLowerCase() === String(account).toLowerCase()) {
-      storeLogin(account, newPass, true);
-    }
     showUser(payload.profile);
     closeProfile();
     return;
@@ -1900,6 +1842,16 @@ document.querySelector("#avatar").addEventListener("click", (event) => {
 userMenu.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.id === "menu-feedback") {
+    closeMenu();
+    openFeedback();
+    return;
+  }
+  if (button.id === "menu-ledger") {
+    closeMenu();
+    openLedger();
+    return;
+  }
   if (button.id === "menu-sound") {
     soundOn = !soundOn;
     localStorage.setItem("horse-sound", soundOn ? "on" : "off");
@@ -1920,23 +1872,6 @@ userMenu.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!document.querySelector("#auth-user").contains(event.target)) closeMenu();
 });
-const RULE_ROWS = [
-  ["3", "2890", "28.90%"],
-  ["4", "2171", "21.71%"],
-  ["5", "1740", "17.40%"],
-  ["8", "1087", "10.87%"],
-  ["10", "870", "8.70%"],
-  ["20", "435", "4.35%"],
-  ["30", "290", "2.90%"],
-  ["60", "145", "1.45%"],
-  ["80", "108", "1.08%"],
-  ["100", "87", "0.87%"],
-  ["125", "69", "0.69%"],
-  ["175", "49", "0.49%"],
-  ["250", "34", "0.34%"],
-  ["500", "17", "0.17%"],
-  ["1000", "8", "0.08%"],
-];
 const rulesMask = document.querySelector("#rules-mask");
 const guideMask = document.querySelector("#guide-mask");
 const guideGif = document.querySelector("#guide-gif");
@@ -1946,13 +1881,15 @@ function guideGifSrc() {
 }
 
 function paintGuideGif() {
+  document.querySelector("#guide-steps").textContent = lang === "zh"
+    ? "先查看本场概率。点击组合会直接扣除所选金币，封盘前可清除整场注单。结算后在头像菜单查看金币流水。"
+    : "Check this race’s chances in Rules. Selecting a pair spends coins immediately. Clear cancels all stakes before closing. Open your avatar for coin history.";
   const src = guideGifSrc();
   guideGif.alt = t("guide");
   if (guideGif.getAttribute("src") !== src) guideGif.src = src;
 }
 
 function openGuide() {
-  if (loggedIn()) return;
   paintGuideGif();
   guideGif.src = guideGifSrc();
   guideMask.hidden = false;
@@ -1973,10 +1910,16 @@ guideMask.addEventListener("click", (event) => {
 
 function paintRules() {
   document.querySelector("#rules-title").textContent = t("rulesTitle");
-  const rows = RULE_ROWS.map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
+  if (!state) {
+    document.querySelector("#rules-body").textContent = lang === "zh" ? "正在同步…" : "Syncing…";
+    return;
+  }
+  const total = state.ticketTotal;
+  const rows = (state?.tickets || []).map(([odds, count]) => [odds, count, (count * 100 / total).toFixed(2) + "%"]).map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
   document.querySelector("#rules-body").innerHTML = `
+    <p class="rule-version">#${state?.round || "—"} · ${lang === "zh" ? "本场概率已锁定，零概率格不可选。滚动公告包含系统模拟玩家的赛果和你自己的中奖记录。" : "Odds locked for this race. Zero-chance cells are disabled. The ticker includes results from simulated players and your own wins."}</p>
     <p>${t("rulesPlay")}</p>
-    <p>${t("rulesDraw").replace("{total}", "10000")}</p>
+    <p>${t("rulesDraw").replace("{total}", total)}</p>
     <p>${t("rulesPay").replace("{cap}", cellCap())}</p>
     <table>
       <thead><tr><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>
@@ -2062,10 +2005,9 @@ authForm.addEventListener("submit", async (event) => {
     return;
   }
   if (authMode === "login") {
-    storeLogin(authForm.name.value, authForm.password.value, document.querySelector("#remember-password").checked);
+    storeLogin(authForm.name.value, document.querySelector("#remember-password").checked);
   }
   authGen += 1;
-  leadBets = null;
   keepToken(payload.token);
   rememberUser((payload.profile && payload.profile.name) || authForm.name.value);
   showUser(payload.profile || payload.name);
@@ -2076,7 +2018,11 @@ authForm.addEventListener("submit", async (event) => {
 
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-  document.title = t("title");
+  document.querySelector("#menu-feedback span").textContent = lang === "zh" ? "意见箱" : "FEEDBACK";
+  document.querySelector("#menu-ledger").textContent = lang === "zh" ? "金币流水" : "COIN HISTORY";
+  document.title = "JP · " + t("title");
+  document.querySelector("#stake-caption").textContent = lang === "zh" ? "本场已投" : "STAKED";
+  document.querySelector("#board-caption").textContent = lang === "zh" ? "连赢 · 任选两匹" : "QUINELLA · PICK TWO";
   document.querySelector("#lang-label").textContent = lang === "zh" ? "中文" : "EN";
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = t(el.dataset.i18n);
@@ -2127,7 +2073,7 @@ function applySound() {
     return;
   }
   if (state && state.phase === "bet") {
-    const seconds = Math.max(0, Math.ceil(state.remain));
+    const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
     if (seconds >= 1 && seconds <= 5) playWarnTick(seconds);
   }
   if (state && state.phase === "race" && state.remain > 0.35 && !atFinish()) gallop.play().catch(() => {});
@@ -2252,12 +2198,14 @@ window.setInterval(() => {
 
 loadAds();
 
+rememberedLogin();
 const savedToken = localStorage.getItem("horse-token") || sessionStorage.getItem("horse-token") || "";
 if (savedToken) keepToken(savedToken);
 applyLang();
-preloadFilms();
+
 if (savedToken) {
   authPost("/api/me", { token: savedToken }).then((payload) => {
+    if (clientToken() !== savedToken || payload.message === "Try again") return;
     if (payload.kicked) return;
     if (payload.ok) {
       rememberUser((payload.profile && payload.profile.name) || payload.name);
@@ -2268,3 +2216,22 @@ if (savedToken) {
     }
   });
 }
+
+async function poll() {
+  if (!document.hidden) await refresh();
+  const delay = failures ? Math.min(15000, 1000 * 2 ** failures) : 1500;
+  const untilPhase = deadline - performance.now();
+  window.setTimeout(poll, !failures && untilPhase > 0 ? Math.min(delay, untilPhase + 80) : delay);
+}
+window.setInterval(() => {
+  if (!document.hidden && state?.phase === "bet") paintTimer();
+}, 200);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (!movie.hidden) filmEl.dataset.play = "";
+    refresh();
+  }
+});
+window.addEventListener("online", refresh);
+window.addEventListener("offline", () => connection(false));
+poll();

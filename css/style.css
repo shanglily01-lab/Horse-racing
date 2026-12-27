@@ -1077,3 +1077,118 @@ h1 {
   .tg-btn { padding: 0 10px 0 8px; }
   .hint { padding: 8px 10px 0; font-size: 11px; }
 }
+
+/* JP race desk */
+:root { --night:#101114; --gold:#ffd171; --paper:#faf4e8; background:radial-gradient(ellipse at 25% 0,#28221b,transparent 52%),var(--night); }
+.cabinet {width:min(1110px,94%);padding:18px 0 36px}
+.brand { width:38px;height:38px;margin-right:10px }
+.auth-bar {align-items:center;border-bottom:1px solid #ffffff21;padding-bottom:15px;margin-bottom:16px}
+.auth-bar .bar-tools {flex-wrap:nowrap}
+.auth-bar .bar-tools > * {box-shadow:none;border:1px solid #ffffff22;color:#f4e4c4;background:#ffffff06;border-radius:9px;min-width:0;letter-spacing:.03em;font-size:12px;height:34px;padding:0 13px}
+.auth-bar .bar-tools > :hover {background:#ffffff15}
+#login,#stake-btn,.sheet .auth-solid {background:#ffce68;color:#271c0b;box-shadow:none;border:0;border-radius:8px}
+#login {height:36px;padding:0 18px}
+.top {margin:0;display:flex}
+.top h1 {font-size:clamp(20px,3vw,32px);font-weight:850;letter-spacing:.035em;font-style:italic}
+.eyebrow,.board-head {color:#dabe89;letter-spacing:.14em;font-size:11px;font-weight:700}
+.race-meta #race-no {font-size:15px}
+#phase-label {color:#ffda8c}
+.callout {color:#decdb1;font-size:14px;margin:8px 0 15px;animation:none;line-height:1.4;letter-spacing:.02em}
+#network {padding:10px;background:#63371e;color:white;border-radius:8px;margin:8px 0}
+.stage,.play {min-width:0;margin:0}
+.track {border-radius:14px;box-shadow:0 0 0 1px #ffeece30;isolation:isolate}
+#movie {position:absolute;inset:0;pointer-events:none}
+#movie[hidden], [hidden] {display:none!important}
+.win-banner:empty,.note:empty {display:none}
+.win-banner {background:#231f1b;border:1px solid #ffffff1c;border-radius:9px}
+.ad {border-radius:9px;border-color:#ffffff1e}
+.slip,.recent,.sheet,.user-menu {border:1px solid #ffffff20;border-radius:15px;background:#1b1c20;color:var(--paper)}
+.board-head {padding:16px;display:flex;align-items:center;justify-content:space-between;letter-spacing:.08em}
+.board-head b,.purse b {color:var(--gold);font-size:16px;margin-left:5px}
+.board .grid,.board th,.board td.row-no {background:#17181c}
+.board th,.board td {border:1px solid #414044;color:var(--gold)}
+.board th,.board td.row-no span {color:#c4bcae;font:600 14px "Segoe UI",sans-serif}
+.board td {background:#27272b;height:59px}
+.board td .pair {color:#ddd8ce;font-size:12px;letter-spacing:.05em}
+.board td b {color:var(--gold);font-size:19px;font-variant-numeric:tabular-nums}
+.board td[data-key]:hover,.board td[data-key]:focus-visible {background:#42392a;outline:1px solid #d9ad51;outline-offset:-2px}
+.board td.active {background:#5b4022;box-shadow:inset 0 0 0 1px var(--gold)}
+.board td.win {background:#195744}
+.board td i,.board .grid .marks .bet {color:#ff9983}
+.board td.unavailable {opacity:.48;cursor:not-allowed}
+.board .grid .marks .odds {color:var(--gold)}
+#stake-btn {padding:9px 12px}
+.slip .hint {color:#cbc6bd;letter-spacing:0;padding:12px 15px;line-height:1.45;font-size:13px;margin:0}
+.slip .bar {background:#252427;padding:12px 15px;gap:6px}
+.bar .ghost {background:none;color:#efdbb3;border:1px solid #ffffff40;box-shadow:none;border-radius:8px}
+.coins,.coins b {color:var(--gold)}
+.purse {padding:12px 15px;font-size:12px;color:#e2cfae;background:#ffffff07}
+.user-menu button,.sheet input {border-radius:7px}
+.sheet input {background:#111216;border-color:#ffffff31}
+.sheet label,.sheet .sheet-note,.rule-version {color:#e0c99d}
+.recent {margin-top:18px;padding:16px;max-height:370px}
+.recent > span {text-align:left;font-size:14px;color:var(--gold)}
+.recent p {grid-template-columns:1.25fr 1.2fr repeat(4,1fr);align-items:center;border-bottom:1px solid #ffffff10;padding:7px 0;margin:0}
+.recent p span,.recent p.head span {color:#e2dbce;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.recent p span.hit {color:#68e2b5}
+@media(min-width:900px) {
+  .cabinet {display:grid;grid-template-columns:1.16fr 1fr;column-gap:24px;align-items:start}
+  .auth-bar,.top,.callout,.recent,#network {grid-column:1/-1}
+}
+@media(max-width:899px){
+  .cabinet {width:min(96%,560px);padding-top:10px}
+  .play {margin-top:12px}
+  .ad-main {height:40px}
+  .win-banner,.win-banner .lane {height:35px}
+}
+@media(max-width:560px){
+  .brand {width:28px;height:28px;margin-right:0}
+  .auth-bar {gap:5px;padding-bottom:9px;margin-bottom:10px}
+  .auth-bar .bar-tools {gap:4px}
+  .auth-bar .bar-tools > *,#login {font-size:11px;padding:0 7px;height:33px;letter-spacing:0}
+  .auth-bar .bar-tools > * svg,#login svg {display:none}
+  .top h1 {font-size:19px}
+  .eyebrow {font-size:10px}
+  .race-meta #race-no {font-size:12px}
+  .callout {font-size:12px;margin:5px 0 8px;min-height:0}
+  .board-head {padding:10px;font-size:10px}
+  .board td {height:48px}
+  .board td .pair {font-size:11px}
+  .board td b {font-size:16px}
+  .board td[data-key] {padding:1px 0 9px}
+  #stake-btn {font-size:11px;padding:7px}
+  .slip .hint {padding:6px 10px;font-size:11px}
+  .slip .bar {padding:8px 10px}
+  .recent {padding:9px}
+  .recent p span,.recent p.head span {font-size:11px}
+}
+@media(max-width:370px){
+  .auth-bar .bar-tools > *,#login {padding:0 4px;font-size:10px}
+  .brand {width:24px;height:24px}
+}
+@media(prefers-reduced-motion:reduce){
+  .win-banner .ticker,.callout,.finish-win {animation:none!important}
+}
+#ledger {width:min(420px,94vw);max-height:85dvh;padding:18px;overflow:auto}
+#ledger::backdrop {background:#050608b8}
+#ledger form {float:right}
+#ledger h2 {text-align:left;font-size:16px;line-height:30px;letter-spacing:.03em}
+.entry {display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff1c;padding:12px 0;font-variant-numeric:tabular-nums}
+.entry div:last-child {text-align:right;color:var(--gold)}
+.entry small {display:block;color:#bbb5aa;margin-top:4px}
+.auth .user-menu {max-height:calc(100dvh - 90px);overflow-y:auto}
+#feedback {width:min(465px,94vw);max-height:86dvh;padding:20px}
+#feedback::backdrop {background:#050608bd}
+#feedback-close {float:right}
+#feedback h2 {text-align:left;letter-spacing:.05em;line-height:32px;margin-bottom:8px}
+#feedback-info,#feedback-list {font-size:14px;color:#d6cdbb;line-height:1.55}
+#feedback-text {display:block;width:100%;resize:vertical;margin:15px 0 10px;padding:12px;border:1px solid #ffffff38;border-radius:10px;background:#111216;color:#faf4e8;font:inherit;font-size:16px}
+#feedback-text:focus {outline:2px solid var(--gold)}
+#feedback-message {color:var(--gold);font-size:13px;margin-top:8px}
+#feedback h3 {font-size:15px;margin:20px 0 10px}
+.feedback-actions,#feedback-list small {display:flex;align-items:center;justify-content:space-between;gap:8px;color:#bcb4a6}
+#feedback button:disabled {opacity:.5;cursor:default}
+#feedback-list article {padding:12px 0;border-top:1px solid #ffffff1c}
+#feedback-list p {white-space:pre-wrap;overflow-wrap:anywhere;color:#f4ecdc;margin-top:5px}
+#feedback-list .accepted {color:#6ee3b8}
+#feedback-list .pending {color:var(--gold)}

@@ -3,14 +3,14 @@
 import datetime
 import hashlib
 import secrets
-import threading
+import os
 import time
 from pathlib import Path
 
 import db
 import mail
 import pay
-import slips
+import journal
 
 DATA = Path(__file__).resolve().parent / "data" / "users.json"
 ORDERS = Path(__file__).resolve().parent / "data" / "orders.json"
@@ -19,7 +19,7 @@ START_COINS = 500
 CHECKIN_COINS = 100
 INVITE_COINS = 200
 
-_lock = threading.Lock()
+_lock = journal.wallet_lock
 _sessions = {}
 _live = {}
 _kicked = {}
@@ -74,7 +74,7 @@ def register(name, password, invite="", ip=""):
     message = _check_name(name) or _check_password(password)
     if message:
         return message, "", ""
-    with _lock:
+    with _lock, db.atomic():
         users = _load()
         key = name.lower()
         if key in users:
@@ -99,8 +99,7 @@ def register(name, password, invite="", ip=""):
         if host is not None:
             _ready(host)
             host_key = invite.lower()
-            live = slips.medals(host_key)
-            base = live if live is not None else int(host.get("coins", 0))
+            base = int(host.get("coins", 0))
             host["coins"] = base + INVITE_COINS
             users[key]["invitedBy"] = host["name"]
             _add_invite(users[key]["name"], host["name"])
@@ -113,30 +112,6 @@ def register(name, password, invite="", ip=""):
         return "", token, users[key]["name"]
 
 
-def _ensure_start(user):
-    """A registered account that has never staked still has its starting coins."""
-    if user is None or user.get("bot"):
-        return
-    key = str(user.get("name") or "").strip().lower()
-    if not key:
-        return
-    if int(user.get("coins") or 0) > 0:
-        return
-    if db.has_staked(key):
-        return
-    user["coins"] = START_COINS
-    db.set_coins(key, START_COINS)
-    db.log_coins(key, "restore", START_COINS, START_COINS, "补回起始金币")
-
-
-def ensure_start(key):
-    key = str(key or "").strip().lower()
-    if not key or key.startswith("guest:"):
-        return
-    with _lock:
-        _ensure_start(_load().get(key))
-
-
 def login(name, password):
     name = str(name or "").strip()
     password = str(password or "")
@@ -146,7 +121,6 @@ def login(name, password):
             return "Name or password is wrong", "", ""
         if user.get("blocked"):
             return "This account is blocked", "", ""
-        _ensure_start(user)
         token = _issue(user["name"])
         return "", token, user["name"]
 
@@ -294,7 +268,7 @@ def _today():
 
 def checkin(token, live=None):
     global _saved_coins
-    with _lock:
+    with _lock, db.atomic():
         users, user, message = _active_user(token)
         if message:
             return message, None
@@ -372,9 +346,11 @@ def send_email_code(token, email):
         sent = float(user.get("email_sent") or 0)
         if time.time() - sent < 60 and user.get("email_pending"):
             return "Wait a minute before sending again", None, ""
+        if not mail.configured():
+            return "Could not send the email", None, ""
         code = f"{secrets.randbelow(1_000_000):06d}"
         try:
-            mode = mail.send_code(email, code, user.get("nickname") or user["name"])
+            mail.send_code(email, code, user.get("nickname") or user["name"])
         except Exception:
             return "Could not send the email", None, ""
         user["email_pending"] = email
@@ -382,7 +358,7 @@ def send_email_code(token, email):
         user["email_expires"] = time.time() + 600
         user["email_sent"] = time.time()
         _touch(user["name"], user, ("email_pending", "email_code", "email_expires", "email_sent"))
-        return "", _public(user), code if mode == "outbox" else ""
+        return "", _public(user), ""
 
 
 def confirm_email(token, code):
@@ -432,9 +408,11 @@ def recover(email):
             return "That email is not bound", None
         if time.time() - float(user.get("recover_sent") or 0) < 60:
             return "Wait a minute before sending again", None
+        if not mail.configured():
+            return "Could not send the email", None
         password = _new_password()
         try:
-            mode = mail.send_recover(email, user.get("nickname") or user["name"], user["name"], password)
+            mail.send_recover(email, user.get("nickname") or user["name"], user["name"], password)
         except Exception:
             return "Could not send the email", None
         salt = secrets.token_hex(16)
@@ -442,8 +420,7 @@ def recover(email):
         user["hash"] = _hash(password, salt)
         user["recover_sent"] = time.time()
         _touch(user["name"], user, ("salt", "hash", "recover_sent"))
-        if mode == "outbox":
-            return "", {"name": user["name"], "password": password}
+        _drop_sessions(user["name"])
         return "", None
 
 
@@ -480,8 +457,6 @@ def wallet_coins(name, live=None):
     key = str(name or "").strip().lower()
     if not key:
         return 0
-    if live is None:
-        live = slips.medals(key)
     stored = max(0, int(db.coins_of(key)))
     if live is None:
         return stored
@@ -500,7 +475,7 @@ def withdraw(token, amount, address, save, live=None):
         return "More than 10000 coins", None, ""
     if not pay.tron_ok(address):
         return "Enter a Tron address", None, ""
-    with _lock:
+    with _lock, db.atomic():
         users, user, message = _active_user(token)
         if message:
             return message, None, ""
@@ -588,7 +563,7 @@ def start_deposit(token, yuan, channel):
 def fulfill_order(order_no, active_name=""):
     global _saved_coins
     order_no = str(order_no or "")
-    with _lock:
+    with _lock, db.atomic():
         orders = _orders()
         order = orders.get(order_no)
         if not order:
@@ -601,8 +576,7 @@ def fulfill_order(order_no, active_name=""):
         if user is None:
             return False, None, ""
         _ready(user)
-        live = slips.medals(key)
-        base = wallet_coins(key, live)
+        base = wallet_coins(key)
         gained = int(order.get("coins") or 0)
         user["coins"] = base + gained
         order["status"] = "paid"
@@ -692,7 +666,12 @@ def _ensure_admin():
     if isinstance(record, dict) and record.get("name"):
         return record
     salt = secrets.token_hex(16)
-    record = {"name": "admin", "salt": salt, "hash": _hash("admin1234", salt)}
+    password = os.environ.get("RACING_INITIAL_ADMIN_PASSWORD") or secrets.token_urlsafe(18)
+    if not os.environ.get("RACING_INITIAL_ADMIN_PASSWORD"):
+        target = db.DB_FILE.parent / "first-admin.txt"
+        with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            out.write(password)
+    record = {"name": "admin", "salt": salt, "hash": _hash(password, salt)}
     db.save_admin(record)
     return record
 
@@ -766,7 +745,7 @@ PEOPLE = (
 
 def ensure_bots():
     """Create the house players once. Later races keep whatever coins they have left."""
-    with _lock:
+    with _lock, db.atomic():
         users = _load()
         for index, (name, nick) in enumerate(PEOPLE):
             key = name.lower()
@@ -795,7 +774,7 @@ def ensure_bots():
             users[key] = {
                 "name": name,
                 "salt": salt,
-                "hash": _hash(secrets.token_hex(16), salt),
+                "hash": secrets.token_hex(32),  # Bot accounts have no login password.
                 "nickname": nick,
                 "avatar": (index % 20) + 1,
                 "email": "",
@@ -903,7 +882,7 @@ def admin_update_user(name, coins=None, blocked=None, live=None):
             return "金币超出范围", None, None, False
     if blocked is not None:
         blocked = bool(blocked)
-    with _lock:
+    with _lock, db.atomic():
         users = _load()
         user = users.get(key)
         if user is None:
@@ -947,6 +926,8 @@ def admin_delete_user(name):
         user = users.get(key)
         if user is None or user.get("bot"):
             return "没有这个用户"
+        if journal.pending(key):
+            return "有未结算注单，暂不能删除"
         if not db.delete_user(key):
             return "没有这个用户"
         _drop_sessions(user["name"])
@@ -954,7 +935,6 @@ def admin_delete_user(name):
             _active_key = ""
             _wallet_ready = False
             _saved_coins = None
-    slips.forget(key)
     return ""
 
 
@@ -988,7 +968,7 @@ def admin_credit(name, yuan, channel, live=None):
     if channel not in ("alipay", "wechat", "usdt", "manual"):
         return "请选择渠道", None
     coins = yuan * pay.COIN_PER_YUAN
-    with _lock:
+    with _lock, db.atomic():
         users = _load()
         user = users.get(key)
         if user is None:
@@ -1048,7 +1028,7 @@ def admin_payout(pid, action, live_name="", live_coins=None):
     action = str(action or "")
     if action not in ("done", "reject"):
         return "这个操作不允许", None
-    with _lock:
+    with _lock, db.atomic():
         global _saved_coins
         rows = _payouts()
         row = rows.get(str(pid or ""))

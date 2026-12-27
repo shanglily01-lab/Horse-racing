@@ -1,6 +1,7 @@
 """Seat people at tables. One table holds 300 people, then the next one opens."""
 
 import threading
+import journal
 import time
 
 from engine import Table
@@ -12,14 +13,15 @@ STALE = 5.0
 class Room:
     def __init__(self, room_id):
         self.id = room_id
-        self.table = Table(persist_recent=(room_id == 1))
+        self.table = Table(room=room_id, persist_recent=(room_id == 1))
         self.seen = {}
+        self.last_visit = time.monotonic()
 
 
 class Floor:
     def __init__(self):
         self._lock = threading.Lock()
-        self.rooms = [Room(1)]
+        self.rooms = []
         self.where = {}
 
     def release_guest(self, client_id):
@@ -36,9 +38,11 @@ class Floor:
             self._prune(now)
             room = self._room_for(self.where.get(identity))
             if room is None:
-                room = self._room_with_space()
+                pin = journal.pending(identity[5:]) if identity.startswith("user:") else None
+                room = (self._room_for(pin[0]) if pin else None) or self._room_with_space()
                 self.where[identity] = room.id
             room.seen[identity] = now
+            room.last_visit = now
             return room
 
     def snapshot(self):
@@ -58,7 +62,7 @@ class Floor:
         for room in self.rooms:
             if len(room.seen) < CAP:
                 return room
-        room = Room(self.rooms[-1].id + 1)
+        room = Room(len(self.rooms) + 1)
         self.rooms.append(room)
         return room
 

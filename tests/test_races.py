@@ -1,0 +1,252 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+import accounts
+import db
+import engine
+import journal
+import operations
+import rooms
+import slips
+
+
+class RaceTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "test.sqlite"
+        for ctx in [patch.dict(os.environ, RACING_DB=str(path), RACING_BACKUPS=str(path.parent / "backups")),
+                    patch.object(db, "DB_FILE", path), patch.object(db, "_ready", False),
+                    patch.object(engine,"_weights_ready",False), patch.object(engine,"_custom",None),
+                    patch.object(accounts, "DATA", path.parent / "users.json"),
+                    patch.object(accounts, "_sessions", {}), patch.object(accounts, "_live", {})]:
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        journal.initialize()
+        msg, self.token, _ = accounts.register("tester", "testonly")
+        self.assertFalse(msg)
+        self.table = engine.Table(False)
+        self.race = self.table.round_no
+        self.code = engine.CODES[self.table.board.index(3)]
+
+    def bet(self, request="one", amount=50, **extra):
+        body = dict(request=request, amount=amount, round=self.race, code=self.code)
+        return slips.change("tester", {**body, **extra}, self.table)
+
+    def sql(self, query):
+        with db.connect() as conn:
+            return conn._raw.execute(query).fetchall()
+
+    def test_payout_once(self):
+        self.assertFalse(self.bet())
+        self.assertFalse(self.bet())
+        self.assertEqual(db.coins_of("tester"),450)
+        journal.close(self.race,self.code,3)
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(journal.settle, [self.race]*8))
+        self.assertEqual(db.coins_of("tester"),600)
+        self.assertEqual(len(db.recent_for("tester")),1)
+        self.assertEqual(journal.audit()["stakeErrors"],0)
+
+    def test_failed_write_retry(self):
+        self.bet()
+        journal.close(self.race,self.code,3)
+        self.sql("CREATE TRIGGER fail BEFORE INSERT ON bet_history BEGIN SELECT RAISE(ABORT,'offline'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            journal.settle(self.race)
+        self.assertEqual(db.coins_of("tester"),450)
+        self.sql("DROP TRIGGER fail")
+        journal.initialize()
+        journal.initialize()
+        self.assertEqual(db.coins_of("tester"),600)
+
+    def test_restart(self):
+        self.bet()
+        journal.initialize()
+        journal.initialize()
+        self.assertEqual(db.coins_of("tester"),500)
+        self.assertFalse(journal.pending("tester"))
+
+    def test_rejoin(self):
+        floor = rooms.Floor()
+        other = rooms.Room(2)
+        floor.rooms = [other, rooms.Room(1)]
+        self.bet()
+        self.assertEqual(floor.join("user:tester").id,1)
+        self.assertEqual(slips.apply(self.table.state(),"tester")["seats"][0]["bets"],{self.code:50})
+
+    def test_refund(self):
+        self.bet()
+        for _ in range(2):
+            self.assertFalse(slips.change("tester",{"round":self.race},self.table,True))
+        self.assertEqual(db.coins_of("tester"),500)
+
+    def test_concurrency(self):
+        with ThreadPoolExecutor(5) as pool:
+            results = list(pool.map(lambda i:self.bet(str(i),100),range(8)))
+        self.assertEqual(results.count(""),5)
+        self.assertFalse(accounts.login("tester","testonly")[0])
+        self.assertEqual(db.coins_of("tester"),0)
+
+    def test_frozen(self):
+        engine.set_trial()
+        self.assertEqual(self.table.tickets,engine.TICKETS)
+        self.table = engine.Table(False)
+        self.assertTrue(self.bet())
+        self.race = self.table.round_no
+        for cell in self.table.state()["board"]:
+            if cell["odds"] > 20:
+                self.assertFalse(cell["enabled"])
+                self.assertTrue(self.bet(code=cell["code"]))
+        self.assertEqual(db.coins_of("tester"),500)
+
+    def test_checkin(self):
+        self.bet()
+        self.assertFalse(accounts.checkin(self.token)[0])
+        journal.close(self.race,self.code,3)
+        journal.settle(self.race)
+        self.assertEqual(db.coins_of("tester"),700)
+        self.assertEqual(journal.audit()["balanceAlerts"],0)
+
+    def test_backup(self):
+        self.bet()
+        operations.backup()
+        path = next((db.DB_FILE.parent / "backups").glob("*.sqlite"))
+        backup = sqlite3.connect(path)
+        self.addCleanup(backup.close)
+        self.assertEqual(backup.execute("SELECT SUM(amount) FROM stakes").fetchone()[0],50)
+
+    def test_deposit_duplicate_and_rollback(self):
+        db.save_orders({"demo":{"user":"tester","coins":75,"status":"pending"}})
+        with patch.object(accounts, "_save_orders", side_effect=RuntimeError("disk")):
+            with self.assertRaises(RuntimeError):
+                accounts.fulfill_order("demo")
+        self.assertEqual(db.coins_of("tester"),500)
+        for _ in range(2):
+            self.assertTrue(accounts.fulfill_order("demo")[0])
+        self.assertEqual(db.coins_of("tester"),575)
+        self.assertEqual(len(db.coin_log("tester")),2)
+
+    def test_race_lifecycle(self):
+        self.bet()
+        with patch("engine.draw_odds",return_value=3):
+            self.table.bet_ends=0
+            self.assertEqual(self.table.state()["phase"],"race")
+        self.assertTrue(self.bet("late"))
+        self.table.race_ends=0
+        state=slips.apply(self.table.state(),"tester")
+        self.assertEqual(state["lines"][0]["net"],100)
+        self.assertEqual(state["seats"][0]["medals"],600)
+        self.table.result_ends=0
+        self.assertEqual(self.table.state()["phase"],"bet")
+        self.assertTrue(self.bet("stale"))
+
+    def test_journal_audit(self):
+        self.bet()
+        journal.close(self.race,self.code,3)
+        journal.settle(self.race)
+        self.sql("UPDATE stakes SET payout=1")
+        self.sql("UPDATE account SET coins=1")
+        info=journal.audit()
+        self.assertEqual(info["stakeErrors"],1)
+        self.assertEqual(info["balanceAlerts"],1)
+
+    def test_http(self):
+        import server
+        import threading
+        import json
+        import http.client
+        with patch.object(rooms,"FLOOR",rooms.Floor()), patch.object(engine,"load_recent",return_value=[]):
+            httpd = server.ThreadingHTTPServer(("127.0.0.1",0),server.Handler)
+            worker = threading.Thread(target=httpd.serve_forever,daemon=True)
+            worker.start()
+            try:
+                def call(path, data=None, token=self.token):
+                    client = http.client.HTTPConnection(*httpd.server_address, timeout=5)
+                    try:
+                        client.request("POST" if data is not None else "GET",path,
+                                       json.dumps(data) if data is not None else None,{"X-Token":token})
+                        response=client.getresponse()
+                        self.assertEqual(response.status,200)
+                        self.assertEqual(response.getheader("Cache-Control"),"no-store")
+                        return json.loads(response.read())
+                    finally:
+                        client.close()
+                state=call("/api/state")
+                body=dict(round=state["round"],request="a",amount=10,code="1-2")
+                for _ in range(2):
+                    result=call("/api/bet",body)
+                    self.assertTrue(result["ok"])
+                    self.assertEqual(result["state"]["seats"][0]["medals"],490)
+                self.assertEqual(call("/api/ledger",{"token":self.token})["rows"][0]["delta"],-10)
+                self.assertFalse(call("/api/ledger",{},token="")["ok"])
+                self.assertTrue(call("/api/refund",body)["ok"])
+                self.assertEqual(db.coins_of("tester"),500)
+            finally:
+                httpd.shutdown()
+                worker.join()
+                httpd.server_close()
+
+    def test_feedback_award_once(self):
+        import feedback
+        with patch.object(accounts, "_admin_sessions", {"staff":"admin"}):
+            submitted = feedback.player_request(self.token, {"action":"submit", "content":"  增加夜间模式  "})
+            item = submitted["rows"][0]["id"]
+            self.assertEqual(db.coins_of("tester"), 500)
+            repeat = feedback.player_request(self.token, {"action":"submit", "content":"增加夜间模式"})
+            self.assertTrue(repeat["duplicate"])
+            def accept(_):
+                return feedback.admin_request("staff", {"action":"accept","id":item,"reward":999})
+            with ThreadPoolExecutor(6) as pool:
+                results = list(pool.map(accept, range(12)))
+            self.assertEqual(sum(result["ok"] for result in results),1)
+            self.assertEqual(db.coins_of("tester"),550)
+            self.assertEqual([r["delta"] for r in db.coin_log("tester") if r["kind"]=="feedback"], [50])
+            self.assertEqual(journal.audit()["balanceAlerts"],0)
+            self.assertEqual(feedback.player_request(self.token, {})["rows"][0]["reward"],50)
+            self.assertFalse(feedback.admin_request("staff", {"action":"decline","id":item})["ok"])
+
+    def test_feedback_rollback(self):
+        import feedback
+        with patch.object(accounts,"_admin_sessions",{"staff":"admin"}):
+            submitted = feedback.player_request(self.token,{"action":"submit","content":"意见 A"})
+            body = {"action":"accept","id":submitted["rows"][0]["id"]}
+            self.sql("CREATE TRIGGER fail BEFORE INSERT ON coin_ledger BEGIN SELECT RAISE(ABORT,'offline'); END")
+            with self.assertRaises(sqlite3.IntegrityError):
+                feedback.admin_request("staff",body)
+            self.assertEqual(db.coins_of("tester"),500)
+            self.assertEqual(feedback.player_request(self.token,{})["rows"][0]["status"],"pending")
+            self.sql("DROP TRIGGER fail")
+            self.assertTrue(feedback.admin_request("staff",body)["ok"])
+            self.assertEqual(db.coins_of("tester"),550)
+
+    def test_feedback_privacy_and_decline(self):
+        import feedback
+        with patch.object(accounts,"_admin_sessions",{"staff":"admin"}):
+            for value in ["   ", "X"*1001, 123]:
+                self.assertFalse(feedback.player_request(self.token,{"action":"submit","content":value})["ok"])
+            self.assertFalse(feedback.player_request("",{})["ok"])
+            self.assertFalse(feedback.admin_request(self.token,{})["ok"])
+            data = feedback.player_request(self.token,{"action":"submit","content":"私密意见"})
+            other = accounts.register("other","testonly")[1]
+            self.assertEqual(feedback.player_request(other,{})["rows"],[])
+            item = data["rows"][0]["id"]
+            self.assertTrue(feedback.admin_request("staff",{"action":"decline","id":item})["ok"])
+            self.assertFalse(feedback.admin_request("staff",{"action":"accept","id":item})["ok"])
+            self.assertEqual(db.coins_of("tester"),500)
+            self.assertEqual(feedback.admin_request("staff",{"status":"pending"})["rows"],[])
+
+    def test_feedback_pages(self):
+        import feedback
+        for i in range(22):
+            feedback.player_request(self.token,{"action":"submit","content":str(i)})
+        page = feedback.player_request(self.token,{})
+        self.assertTrue(page["more"])
+        tail = feedback.player_request(self.token,{"before":page["rows"][-1]["id"]})
+        self.assertEqual([row["content"] for row in tail["rows"]],["1","0"])
+        self.assertFalse(tail["more"])

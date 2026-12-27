@@ -143,7 +143,7 @@ def _take(slot, payload):
         if payload["phase"] == "result" and code:
             won = int(seat["bets"].get(code, 0) or 0) * odds
             if won > 0:
-                winners.append({"name": who["nick"], "won": won, "round": payload["round"]})
+                winners.append({"bot": True, "name": who["nick"], "won": won, "round": payload["round"]})
     if payload["phase"] == "result":
         slot["feed"] = winners
     slot["seat_bots"] = {}

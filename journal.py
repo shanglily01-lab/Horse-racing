@@ -1,0 +1,158 @@
+"""Durable race journal. All real-player mutations use one SQLite transaction."""
+import json
+import threading
+import time
+from contextlib import contextmanager
+
+import db
+
+wallet_lock = threading.RLock()
+
+
+@contextmanager
+def transaction():
+    db.ensure()
+    with wallet_lock, db.connect() as conn:
+        sql = conn._raw.execute
+        sql("BEGIN IMMEDIATE")
+        yield sql
+
+
+def initialize():
+    with transaction() as sql:
+        sql("""CREATE TABLE IF NOT EXISTS races(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, room INTEGER NOT NULL, opened INTEGER,
+            board TEXT, tickets TEXT, status TEXT, code TEXT, odds INTEGER, finished INTEGER)""")
+        sql("""CREATE TABLE IF NOT EXISTS stakes(
+            id INTEGER PRIMARY KEY, race INTEGER, player TEXT, request TEXT,
+            code TEXT, amount INTEGER, odds INTEGER, status TEXT, payout INTEGER DEFAULT 0,
+            created INTEGER, updated INTEGER, UNIQUE(player,request))""")
+        sql("CREATE INDEX IF NOT EXISTS stakes_by_race ON stakes(race,player,status)")
+        sql("CREATE INDEX IF NOT EXISTS stakes_open ON stakes(player) WHERE status='open'")
+        sql("CREATE INDEX IF NOT EXISTS unfinished ON races(status)")
+        if not sql("SELECT 1 FROM races LIMIT 1").fetchone():
+            last = sql("SELECT MAX(round_no) FROM bet_history").fetchone()[0] or 0
+            sql("INSERT INTO races(id,room,status) VALUES(?,0,'legacy')", (last,))
+        # Single-server startup only. Never redraw an outcome already committed.
+        for race, in sql("SELECT id FROM races WHERE status IN ('open','closed')").fetchall():
+            _finish(sql, race)
+
+
+def start(room, board, tickets):
+    with transaction() as sql:
+        return sql("""INSERT INTO races(room,opened,board,tickets,status)
+                      VALUES(?,?,?,?,'open')""",
+                   (room, int(time.time()), json.dumps(board), json.dumps(tickets))).lastrowid
+
+
+def close(race, code, odds):
+    with transaction() as sql:
+        if not sql("UPDATE races SET status='closed',code=?,odds=? WHERE id=? AND status='open'",
+                   (code, odds, race)).rowcount:
+            raise RuntimeError("Race already closed")
+
+
+def change_coins(sql, player, delta, kind, note):
+    if not sql("UPDATE account SET coins=coins+? WHERE name_key=? AND coins+?>=0",
+               (delta, player, delta)).rowcount:
+        raise ValueError("Missing account or insufficient balance")
+    balance = sql("SELECT coins FROM account WHERE name_key=?", (player,)).fetchone()[0]
+    sql("""INSERT INTO coin_ledger(user_name,kind,delta,balance,note,created)
+           VALUES(?,?,?,?,?,?)""", (player, kind, delta, balance, note, int(time.time())))
+
+
+def place(race, player, request, code, amount, odds, cap):
+    with transaction() as sql:
+        prev = sql("SELECT race,code,amount FROM stakes WHERE player=? AND request=?",
+                   (player, request)).fetchone()
+        if prev:
+            return "" if prev == (race, code, amount) else "Duplicate request"
+        if not sql("SELECT 1 FROM races WHERE id=? AND status='open'", (race,)).fetchone():
+            return "Betting is closed"
+        row = sql("SELECT coins FROM account WHERE name_key=? AND blocked=0 AND is_bot=0", (player,)).fetchone()
+        if not row or row[0] < amount:
+            return "Not enough coins"
+        existing = sql("""SELECT COALESCE(SUM(amount),0) FROM stakes
+                          WHERE player=? AND race=? AND code=? AND status='open'""",
+                       (player, race, code)).fetchone()[0]
+        if existing + amount > cap:
+            return f"{cap} coins max on one cell"
+        now = int(time.time())
+        sql("""INSERT INTO stakes(race,player,request,code,amount,odds,status,created,updated)
+               VALUES(?,?,?,?,?,?,'open',?,?)""", (race, player, request, code, amount, odds, now, now))
+        change_coins(sql, player, -amount, "bet", f"第{race}场 {code} {odds}倍")
+    return ""
+
+
+def _refund(sql, race, player):
+    total = sql("SELECT SUM(amount) FROM stakes WHERE race=? AND player=? AND status='open'",
+                (race, player)).fetchone()[0]
+    if total:
+        change_coins(sql, player, total, "refund", f"第{race}场 退注")
+        sql("""UPDATE stakes SET status='refunded',updated=?
+               WHERE race=? AND player=? AND status='open'""", (int(time.time()), race, player))
+
+
+def refund(race, player):
+    with transaction() as sql:
+        if not sql("SELECT 1 FROM races WHERE id=? AND status='open'", (race,)).fetchone():
+            return "Betting is closed"
+        _refund(sql, race, player)
+    return ""
+
+
+def _finish(sql, race):
+    phase, code, odds = sql("SELECT status,code,odds FROM races WHERE id=?", (race,)).fetchone()
+    if phase not in ("open", "closed"):
+        return []
+    grouped = {}
+    for player, pair, amount in sql("""SELECT player,code,SUM(amount) FROM stakes
+            WHERE race=? AND status='open' GROUP BY player,code""", (race,)):
+        grouped.setdefault(player, {})[pair] = amount
+    winners = []
+    now = int(time.time())
+    for player, bets in grouped.items():
+        if phase == "open":
+            _refund(sql, race, player)
+            continue
+        hit = bets.get(code, 0)
+        won = hit * odds
+        if won:
+            change_coins(sql, player, won, "win", f"第{race}场 中 {code}，{odds}倍，押中 {hit}")
+            winners.append((player, won))
+        sql("""INSERT INTO bet_history(user_name,round_no,code,odds,bet,won,bets_json,created)
+               VALUES(?,?,?,?,?,?,?,?)""", (player, race, code, odds, sum(bets.values()), won,
+                                            json.dumps(bets), now))
+    if phase == "closed":
+        sql("""UPDATE stakes SET status='settled',updated=?,payout=CASE WHEN code=? THEN amount*odds ELSE 0 END
+               WHERE race=? AND status='open'""", (now, code, race))
+    sql("UPDATE races SET status=?,finished=? WHERE id=?",
+        ("cancelled" if phase == "open" else "settled", now, race))
+    return winners
+
+
+def settle(race):
+    with transaction() as sql:
+        if not sql("SELECT 1 FROM races WHERE id=? AND status='closed'", (race,)).fetchone():
+            return []
+        return _finish(sql, race)
+
+
+def pending(player):
+    with db.connect() as conn:
+        return conn._raw.execute("""SELECT room FROM stakes JOIN races ON races.id=stakes.race
+            WHERE player=? AND stakes.status='open' LIMIT 1""", (player,)).fetchone()
+
+
+def audit():
+    with db.connect() as conn:
+        sql = conn._raw.execute
+        sql("BEGIN")
+        bad = sql("""SELECT COUNT(*) FROM stakes s JOIN races r ON r.id=s.race WHERE
+            (s.status='open' AND r.status NOT IN ('open','closed')) OR
+            (s.status='settled' AND (r.status!='settled' OR
+              s.payout!=CASE WHEN s.code=r.code THEN s.amount*r.odds ELSE 0 END))""").fetchone()[0]
+        mismatch = sql("""SELECT COUNT(*) FROM account a JOIN coin_ledger l ON l.id=(
+            SELECT MAX(id) FROM coin_ledger WHERE user_name=a.name_key)
+            WHERE a.is_bot=0 AND a.coins!=l.balance""").fetchone()[0]
+        return {"stakeErrors": bad, "balanceAlerts": mismatch, "checked": int(time.time())}

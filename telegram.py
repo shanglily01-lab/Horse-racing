@@ -182,7 +182,8 @@ def _caption(table_id, round_no, code, odds, players, bots):
         f"<b>Race {round_no}</b> · Table {table_id}",
         f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>",
     ]
-    rows = [(_plain_name(name), won) for name, won in list(players) + list(bots)]
+    rows = [(_plain_name(name), won) for name, won in players]
+    rows.extend(("[BOT] " + _plain_name(name), won) for name, won in bots)
     rows.sort(key=lambda row: row[1], reverse=True)
     if rows:
         lines.append("")

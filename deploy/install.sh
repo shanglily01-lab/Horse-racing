@@ -87,19 +87,27 @@ if [[ "$SRC" != "$APP_DIR" ]]; then
     --exclude '*.pyc' \
     --exclude '.env' \
     --exclude 'dist/' \
-    --exclude 'data/*.sqlite' \
-    --exclude 'data/*.sqlite-wal' \
-    --exclude 'data/*.sqlite-shm' \
+    --exclude 'data/' \
     "$SRC/" "$APP_DIR/"
 fi
 mkdir -p "$APP_DIR/data"
-if [[ ! -f "$APP_DIR/data/racing.sqlite" ]]; then
-  if [[ ! -f "$SRC/data/racing.sqlite" ]]; then
-    echo "安装包里没有 data/racing.sqlite。"
-    exit 1
-  fi
-  cp -a "$SRC/data/racing.sqlite" "$APP_DIR/data/racing.sqlite"
-  echo "数据库已装到 ${APP_DIR}/data/racing.sqlite"
+if [[ -f "$APP_DIR/data/racing.sqlite" ]]; then
+  echo "保留现有数据库并创建升级前备份"
+  python3 - "$APP_DIR/data" <<'PY'
+from pathlib import Path
+import sqlite3, sys, time
+root = Path(sys.argv[1])
+dst = root / "backups" / ("upgrade-" + str(time.time_ns()) + ".sqlite")
+dst.parent.mkdir(mode=0o700, exist_ok=True)
+with sqlite3.connect(root / "racing.sqlite") as src, sqlite3.connect(dst) as out:
+    src.backup(out)
+    if out.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        raise SystemExit("升级前备份校验失败")
+dst.chmod(0o600)
+PY
+else
+  echo "全新安装，首次启动将自动初始化数据库。初始管理员密码见 data/first-admin.txt"
+  touch "$APP_DIR/data/racing.sqlite"
 fi
 if [[ ! -f "$APP_DIR/.env" && -f "$SRC/.env" ]]; then
   cp -a "$SRC/.env" "$APP_DIR/.env"
@@ -169,6 +177,7 @@ User=${APP_USER}
 Group=${APP_USER}
 WorkingDirectory=${APP_DIR}
 Environment=PYTHONUNBUFFERED=1
+UMask=0077
 EnvironmentFile=-${APP_DIR}/.env
 ExecStart=${APP_DIR}/venv/bin/python server.py
 Restart=always
@@ -184,7 +193,7 @@ if [[ -f "$APP_DIR/data/racing.sqlite" ]]; then
   systemctl restart horse-racing
   ready=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${APP_PORT}/" 2>/dev/null; then
+    if curl -fsS --max-time 4 "http://127.0.0.1:${APP_PORT}/api/health" 2>/dev/null | grep -q '"ok": true'; then
       ready=1
       break
     fi
