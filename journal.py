@@ -53,11 +53,15 @@ def start(room, board, tickets):
                    (room, int(time.time()), json.dumps(board), json.dumps(tickets))).lastrowid
 
 
-def close(race, code, odds):
+def close(race, code, odds, simulated=()):
     with transaction() as sql:
         if not sql("UPDATE races SET status='closed',code=?,odds=? WHERE id=? AND status='open'",
                    (code, odds, race)).rowcount:
             raise RuntimeError("Race already closed")
+        # Save simulated results before animation. Delivery waits for settlement.
+        if _queue_results and simulated:
+            sql("INSERT INTO telegram_outbox(race,winners) VALUES(?,?)",
+                (race, json.dumps({"simulated": simulated})))
 
 
 def change_coins(sql, player, delta, kind, note):
@@ -134,13 +138,20 @@ def _finish(sql, race):
     if phase == "closed":
         sql("""UPDATE stakes SET status='settled',updated=?,payout=CASE WHEN code=? THEN amount*odds ELSE 0 END
                WHERE race=? AND status='open'""", (now, code, race))
-        if _queue_results:
-            # Snapshot display names so retries and restarts keep the same page boundaries.
-            rows = sql("""SELECT COALESCE(NULLIF(TRIM(a.nickname),''),a.name), SUM(s.payout)
-                          FROM stakes s JOIN account a ON a.name_key=s.player
-                          WHERE s.race=? AND s.status='settled' AND s.payout>0 AND a.is_bot=0
-                          GROUP BY s.player ORDER BY 2 DESC,s.player""", (race,)).fetchall()
-            sql("INSERT INTO telegram_outbox(race,winners) VALUES(?,?)", (race, json.dumps(rows)))
+        pending = sql("SELECT winners FROM telegram_outbox WHERE race=?", (race,)).fetchone()
+        if _queue_results or pending:
+            # Names are presentation only. Never filter the actual payout list by profile fields.
+            players = []
+            for key, amount in sorted(winners, key=lambda item: -item[1]):
+                profile = sql("SELECT nickname,name FROM account WHERE name_key=?", (key,)).fetchone()
+                name = (str(profile[0] or "").strip() or profile[1]) if profile else None
+                players.append((name or "Player", amount))
+            if pending:
+                snapshot = json.loads(pending[0])
+                snapshot["players"] = players
+                sql("UPDATE telegram_outbox SET winners=? WHERE race=?", (json.dumps(snapshot), race))
+            else:
+                sql("INSERT INTO telegram_outbox(race,winners) VALUES(?,?)", (race, json.dumps(players)))
     sql("UPDATE races SET status=?,finished=? WHERE id=?",
         ("cancelled" if phase == "open" else "settled", now, race))
     return winners

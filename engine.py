@@ -330,6 +330,7 @@ class Table:
         self.round_no = journal.start(self.room, dict(zip(CODES, board)), tickets)
         self.tickets = tickets
         self.has_orders = False
+        self.bot_names = {}
         self.paid = []
         self.phase = "bet"
         self.board = board
@@ -352,7 +353,9 @@ class Table:
         rolled = draw_odds(self.tickets)
         index = self.board.index(rolled)
         code = CODES[index]
-        journal.close(self.round_no, code, rolled)
+        simulated = [(self.bot_names[s["id"]], s["bets"][code] * rolled)
+                     for s in self.seats if s["id"] in self.bot_names and s["bets"].get(code)]
+        journal.close(self.round_no, code, rolled, simulated)
         self.winner = {"index": index, "code": code, "odds": rolled}
         self.phase = "race"
         delay = 120 if code in ("3-5", "3-6") else FRAME_MS
@@ -403,7 +406,7 @@ class Table:
             self._open_round()
             return ""
 
-    def bet(self, seat_id, code, amount):
+    def bet(self, seat_id, code, amount, *, bot_name=None):
         with self.lock:
             self.tick()
             if self.phase != "bet":
@@ -419,6 +422,8 @@ class Table:
                 return "Not enough coins"
             seat["medals"] -= cost
             seat["bets"][code] = have + cost
+            if bot_name:
+                self.bot_names[seat_id] = bot_name
             return ""
 
     def refund(self, seat_id):

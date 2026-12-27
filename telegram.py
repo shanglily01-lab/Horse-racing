@@ -111,10 +111,15 @@ def _play_button():
 
 
 def _pages(table_id, round_no, code, odds, winners):
+    # Existing queued pages use a flat list. Preserve their page boundaries on upgrade.
+    simulated = winners.get("simulated", []) if isinstance(winners, dict) else []
+    if isinstance(winners, dict):
+        winners = winners["players"] + sorted(simulated, key=lambda row: -row[1])
     title = f"<b>Race {round_no}</b> · Table {table_id}"
+    disclosure = "\n\n<i>Includes simulated players</i>" if simulated else ""
     result = f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>"
     page = title + "\n" + result + "\n"
-    footer = _footer()
+    footer = disclosure + _footer()
     pages = []
     for index, (name, won) in enumerate(winners):
         name = " ".join(str(name or "").split())[:64] or "Player"
@@ -123,7 +128,7 @@ def _pages(table_id, round_no, code, odds, winners):
         if len((page + line + footer).encode("utf-16-le")) > limit * 2:
             pages.append(page.rstrip() + footer)
             page = f"{title} · Winners ({len(pages) + 1})\n"
-            footer = ""
+            footer = disclosure
         page += line
     pages.append(page.rstrip() + footer)
     return pages
@@ -232,11 +237,12 @@ def _deliver_one():
     with db.connect() as conn:
         row = conn._raw.execute("""SELECT q.race,r.room,r.code,r.odds,q.winners,q.page,q.attempts
             FROM telegram_outbox q JOIN races r ON r.id=q.race
-            WHERE q.due<=? ORDER BY q.race LIMIT 1""", (now,)).fetchone()
+            WHERE r.status='settled' AND q.due<=? ORDER BY q.race LIMIT 1""", (now,)).fetchone()
     if not row:
         return 1
     race, room, code, odds, winners, page, attempts = row
-    pages = _pages(room, race, code, odds, json.loads(winners))
+    snapshot = json.loads(winners)
+    pages = _pages(room, race, code, odds, snapshot)
     shot = PHOTO / f"{code}-end.png" if page == 0 else None
     try:
         result = _post(pages[page], shot)
@@ -260,6 +266,10 @@ def _deliver_one():
                 (int(time.time()) + delay, race))
             logging.warning("telegram: race %s page %s retry in %ss: %s",
                             race, page + 1, delay, _scrub(_desc(result), os.environ["TELEGRAM_BOT_TOKEN"]))
+    if result.get("ok") and page + 1 == len(pages):
+        players = snapshot["players"] if isinstance(snapshot, dict) else snapshot
+        simulated = snapshot.get("simulated", []) if isinstance(snapshot, dict) else []
+        _note(f"telegram: sent race={race} players={len(players)} simulated={len(simulated)} pages={len(pages)}")
     return pause
 
 

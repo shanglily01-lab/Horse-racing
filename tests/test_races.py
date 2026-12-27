@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import accounts
+import bots
 import db
 import engine
 import journal
@@ -84,6 +85,47 @@ class RaceTests(unittest.TestCase):
                 post.assert_called_once()
                 self.assertIn("小马 &amp; A", post.call_args.args[0])
             self.assertEqual(self.sql("SELECT * FROM telegram_outbox"), [])
+
+    def test_telegram_mixed_winners_from_table(self):
+        roster = [dict(name=f"house{i}", nickname=f"Guest {i}", coins=100, stake=5)
+                  for i in range(5)]
+        slot = {"id": 1}
+        self.assertFalse(self.bet(amount=1))
+        with patch.object(bots, "_pick_odds", return_value=[3]), patch.object(
+                bots.random, "choice", side_effect=lambda values: values[0]):
+            bots._deal(self.table, self.table.state(), slot, roster)
+        with patch.object(journal, "_queue_results", True), patch.object(
+                engine, "draw_odds", return_value=3), patch.object(
+                telegram, "_post", return_value={"ok": True}) as post:
+            self.table.close_now()
+            telegram._deliver_one()
+            post.assert_not_called()
+            self.table._finish()
+            bots._take(slot, self.table.state())
+            telegram._deliver_one()
+            telegram._deliver_one()
+            post.assert_called_once()
+            text = post.call_args.args[0]
+            self.assertEqual(len(slot["feed"]), 5)
+            self.assertNotIn("[BOT]", text)
+            self.assertIn("<b>tester</b> won <b>3</b>", text)
+            self.assertLess(text.index("tester"), text.index("Guest"))
+            for winner in slot["feed"]:
+                self.assertEqual(text.count("<b>{name}</b> won <b>{won}</b>".format(**winner)), 1)
+            self.assertEqual(self.table.paid, [("tester", 3)])
+            self.assertEqual(db.coins_of("tester"), 502)
+
+    def test_telegram_simulated_only_after_restart(self):
+        with patch.object(journal, "_queue_results", True), patch.object(
+                telegram, "_post", return_value={"ok": True}) as post:
+            journal.close(self.race, self.code, 3, [("Guest", 30)])
+            journal.initialize(telegram_enabled=True)
+            telegram._deliver_one()
+            post.assert_called_once()
+            text = post.call_args.args[0]
+            self.assertIn("<b>Guest</b> won <b>30</b>", text)
+            self.assertNotIn("tester", text)
+            self.assertEqual(self.sql("SELECT COUNT(*) FROM bet_history"), [(0,)])
 
     def test_telegram_photo_fallback(self):
         with patch.object(journal, "_queue_results", True), patch.dict(

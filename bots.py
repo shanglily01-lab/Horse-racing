@@ -122,7 +122,7 @@ def _deal(table, payload, slot, roster=None):
             amount = random.choice((5, 10))
             if amount > left:
                 amount = 5
-            table.bet(seat_id, code, amount)
+            table.bet(seat_id, code, amount, bot_name=bot.get("nickname") or bot["name"])
             left -= amount
         seated[seat_id] = {"name": bot["name"], "nick": bot.get("nickname") or bot["name"]}
     slot["seat_bots"] = seated
