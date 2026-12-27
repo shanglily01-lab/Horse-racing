@@ -51,7 +51,6 @@ def maintain():
 
 
 def schedule():
-    announced = {}
     while True:
         for room in list(rooms.FLOOR.rooms):
             try:
@@ -62,12 +61,6 @@ def schedule():
                         and not getattr(table, "has_orders", False)):
                     continue
                 bots.sync(table, room.id)
-                if table.phase == "result" and announced.get(room.id) != table.round_no:
-                    winner = table.winner
-                    crowd = [(row["name"], row["won"]) for row in bots.feed(room.id)
-                             if row["round"] == table.round_no]
-                    telegram.announce(room.id, table.round_no, winner["code"], winner["odds"], table.paid, crowd)
-                    announced[room.id] = table.round_no
             except Exception:
                 status["errors"] += 1
                 logging.exception("Room %s failed, retrying", room.id)
@@ -76,5 +69,7 @@ def schedule():
 
 
 def start():
+    if telegram.configured():
+        threading.Thread(target=telegram.deliver, daemon=True).start()
     for job in (schedule, maintain):
         threading.Thread(target=job, daemon=True).start()

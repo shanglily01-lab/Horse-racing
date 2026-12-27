@@ -3,11 +3,12 @@
 import html
 import http.client
 import json
+import logging
 import os
-import re
 import socket
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,18 +24,10 @@ SITE = "https://jphorseracing.xyz/"
 APP = "https://t.me/jphorsebot/jphorseracing"
 GROUP = "https://t.me/horseracingdis"
 CAPTION_LIMIT = 1024
-CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
-
-_sent = set()
-_inflight = set()
-_sent_lock = threading.Lock()
+MESSAGE_LIMIT = 4096
 
 
 def _note(text):
-    with _sent_lock:
-        if text in _sent:
-            return
-        _sent.add(text)
     print(text, flush=True)
 
 
@@ -70,63 +63,11 @@ def configured():
     return bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
 
 
-def announce(table_id, round_no, code, odds, winners, bots=None):
-    """winners is a list of (account key, coins won). bots is (name, coins won)."""
-    bots = list(bots or [])
+def configure():
     _load_env()
     if not configured():
-        _note(f"telegram: 没读到 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID，文件是 {ENV_FILE}")
-        return
-    code = str(code or "")
-    parts = code.split("-")
-    if len(parts) != 2 or not all(part.isdigit() for part in parts):
-        _note(f"telegram: 赛果编号无法推送 {code}")
-        return
-    shot = PHOTO / f"{code}-end.png"
-    if not shot.is_file():
-        _note(f"telegram: 缺少结算图 {shot}")
-        return
-    try:
-        table_id = int(table_id)
-        round_no = int(round_no)
-        odds = int(odds)
-    except (TypeError, ValueError):
-        return
-    players = _named(winners, lookup=True)
-    crowd = _named(bots, lookup=False)
-    mark = (table_id, round_no)
-    with _sent_lock:
-        if mark in _sent or mark in _inflight:
-            return
-        _inflight.add(mark)
-    token = os.environ["TELEGRAM_BOT_TOKEN"]
-    chat = os.environ["TELEGRAM_CHAT_ID"]
-    caption = _caption(table_id, round_no, code, odds, players, crowd)
-    photo = shot.read_bytes()
-    threading.Thread(
-        target=_send,
-        args=(token, chat, photo, shot.name, caption, _play_button(), mark),
-        daemon=True,
-    ).start()
-
-
-def _named(rows, lookup):
-    named = []
-    for key, won in rows:
-        try:
-            won = int(won)
-        except (TypeError, ValueError):
-            continue
-        if won <= 0:
-            continue
-        if lookup:
-            name = _plain_name(db.display_name(key), key)
-        else:
-            name = _plain_name(key)
-        if name:
-            named.append((name, won))
-    named.sort(key=lambda row: row[1], reverse=True)
-    return named
+        _note("telegram: missing token or chat ID, announcements disabled")
+    return configured()
 
 
 # Same prize bands as the scrolling win banner.
@@ -142,14 +83,6 @@ CHEERS = (
     (20, ("🍬🎀🎉", "🍭🎉🎀", "🎊🍬✨")),
     (0, ("👏🙌", "👍🎵", "🙌👏")),
 )
-
-
-def _plain_name(name, fallback=""):
-    for value in (name, fallback, "Player"):
-        text = str(value or "").strip()
-        if text and not CJK.search(text):
-            return text
-    return "Player"
 
 
 def _cheer(won, index):
@@ -177,27 +110,23 @@ def _play_button():
     })
 
 
-def _caption(table_id, round_no, code, odds, players, bots):
-    lines = [
-        f"<b>Race {round_no}</b> · Table {table_id}",
-        f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>",
-    ]
-    rows = [(_plain_name(name), won) for name, won in players]
-    rows.extend(("[BOT] " + _plain_name(name), won) for name, won in bots)
-    rows.sort(key=lambda row: row[1], reverse=True)
-    if rows:
-        lines.append("")
-    for index, (name, won) in enumerate(rows):
-        lines.append(f"{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>")
+def _pages(table_id, round_no, code, odds, winners):
+    title = f"<b>Race {round_no}</b> · Table {table_id}"
+    result = f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>"
+    page = title + "\n" + result + "\n"
     footer = _footer()
-    text = "\n".join(lines).rstrip()
-    room = CAPTION_LIMIT - len(footer)
-    if len(text) > room:
-        text = text[:room].rsplit("\n", 1)[0].rstrip() + "\n…"
-    caption = text + footer
-    if CJK.search(caption):
-        caption = CJK.sub("", caption)
-    return caption
+    pages = []
+    for index, (name, won) in enumerate(winners):
+        name = " ".join(str(name or "").split())[:64] or "Player"
+        line = f"\n{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>"
+        limit = MESSAGE_LIMIT if pages else CAPTION_LIMIT
+        if len((page + line + footer).encode("utf-16-le")) > limit * 2:
+            pages.append(page.rstrip() + footer)
+            page = f"{title} · Winners ({len(pages) + 1})\n"
+            footer = ""
+        page += line
+    pages.append(page.rstrip() + footer)
+    return pages
 
 
 class _IPv4Connection(http.client.HTTPSConnection):
@@ -251,7 +180,7 @@ def _desc(payload):
     return str(payload)
 
 
-def _send(token, chat, photo, filename, caption, markup, mark):
+def _photo_request(token, chat, photo, filename, caption, markup):
     boundary = "----horse-racing-telegram"
     body = b"".join((
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode(),
@@ -272,24 +201,70 @@ def _send(token, chat, photo, filename, caption, markup, mark):
     url = f"https://api.telegram.org/bot{token}/sendPhoto"
     request = urllib.request.Request(url, data=body, method="POST")
     request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-    ok = False
+    return request
+
+
+def _post(text, shot):
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    chat = os.environ["TELEGRAM_CHAT_ID"]
+    photo = None
+    if shot:
+        try:
+            photo = shot.read_bytes()
+        except OSError:
+            logging.warning("telegram: missing photo %s, sending text", shot.name)
+    if photo:
+        request = _photo_request(token, chat, photo, shot.name, text, _play_button())
+    else:
+        data = urllib.parse.urlencode(dict(chat_id=chat, text=text, parse_mode="HTML",
+                                          reply_markup=_play_button())).encode()
+        request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
     try:
         with _open(request, 20) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        ok = bool(payload.get("ok"))
-        if not ok:
-            _note("telegram: 推送被拒绝 " + _scrub(_desc(payload), token))
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return json.loads(error.read())
+
+
+def _deliver_one():
+    # Single worker. Never hold the wallet lock or a DB transaction across HTTP.
+    now = int(time.time())
+    with db.connect() as conn:
+        row = conn._raw.execute("""SELECT q.race,r.room,r.code,r.odds,q.winners,q.page,q.attempts
+            FROM telegram_outbox q JOIN races r ON r.id=q.race
+            WHERE q.due<=? ORDER BY q.race LIMIT 1""", (now,)).fetchone()
+    if not row:
+        return 1
+    race, room, code, odds, winners, page, attempts = row
+    pages = _pages(room, race, code, odds, json.loads(winners))
+    shot = PHOTO / f"{code}-end.png" if page == 0 else None
+    try:
+        result = _post(pages[page], shot)
+        if shot and result.get("error_code") == 400:
+            result = _post(pages[page], None)
     except Exception as error:
-        _note("telegram: 推送失败 " + _scrub(error, token))
-    with _sent_lock:
-        _inflight.discard(mark)
-        if ok:
-            _sent.add(mark)
+        result = {"description": _scrub(error, os.environ["TELEGRAM_BOT_TOKEN"])}
+    pause = 3.2
+    with db.connect() as conn:
+        sql = conn._raw.execute
+        if result.get("ok"):
+            if page + 1 == len(pages):
+                sql("DELETE FROM telegram_outbox WHERE race=?", (race,))
+            else:
+                sql("UPDATE telegram_outbox SET page=page+1,attempts=0,due=0 WHERE race=?", (race,))
+        else:
+            retry = int((result.get("parameters") or {}).get("retry_after", 0))
+            delay = max(retry, min(300, 5 * 2 ** min(attempts, 6)))
+            pause = max(pause, retry)
+            sql("UPDATE telegram_outbox SET attempts=attempts+1,due=? WHERE race=?",
+                (int(time.time()) + delay, race))
+            logging.warning("telegram: race %s page %s retry in %ss: %s",
+                            race, page + 1, delay, _scrub(_desc(result), os.environ["TELEGRAM_BOT_TOKEN"]))
+    return pause
 
 
 def _probe():
     try:
-        _load_env()
         if not configured():
             _note(f"telegram: 没读到 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID，文件是 {ENV_FILE}")
             return
@@ -311,4 +286,11 @@ def _probe():
         _note("telegram: 连不上 api.telegram.org " + _scrub(error, token))
 
 
-threading.Thread(target=_probe, daemon=True).start()
+def deliver():
+    threading.Thread(target=_probe, daemon=True).start()
+    while True:
+        try:
+            time.sleep(_deliver_one())
+        except Exception:
+            logging.exception("telegram: delivery worker error")
+            time.sleep(5)

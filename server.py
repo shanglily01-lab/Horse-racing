@@ -15,6 +15,7 @@ import rooms
 import journal
 import feedback
 import operations
+import telegram
 import time
 import slips
 import visits
@@ -471,7 +472,7 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     db.ping()
-    journal.initialize()
+    journal.initialize(telegram_enabled=telegram.configure())
     accounts.ensure_admin()
     accounts.ensure_bots()
     print("HORSE RACING http://127.0.0.1:8765")

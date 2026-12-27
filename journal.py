@@ -18,7 +18,12 @@ def transaction():
         yield sql
 
 
-def initialize():
+_queue_results = False
+
+
+def initialize(telegram_enabled=False):
+    global _queue_results
+    _queue_results = telegram_enabled
     with transaction() as sql:
         sql("""CREATE TABLE IF NOT EXISTS races(
             id INTEGER PRIMARY KEY AUTOINCREMENT, room INTEGER NOT NULL, opened INTEGER,
@@ -27,6 +32,9 @@ def initialize():
             id INTEGER PRIMARY KEY, race INTEGER, player TEXT, request TEXT,
             code TEXT, amount INTEGER, odds INTEGER, status TEXT, payout INTEGER DEFAULT 0,
             created INTEGER, updated INTEGER, UNIQUE(player,request))""")
+        sql("""CREATE TABLE IF NOT EXISTS telegram_outbox(
+            race INTEGER PRIMARY KEY, winners TEXT NOT NULL, page INTEGER DEFAULT 0,
+            attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0)""")
         sql("CREATE INDEX IF NOT EXISTS stakes_by_race ON stakes(race,player,status)")
         sql("CREATE INDEX IF NOT EXISTS stakes_open ON stakes(player) WHERE status='open'")
         sql("CREATE INDEX IF NOT EXISTS unfinished ON races(status)")
@@ -126,6 +134,13 @@ def _finish(sql, race):
     if phase == "closed":
         sql("""UPDATE stakes SET status='settled',updated=?,payout=CASE WHEN code=? THEN amount*odds ELSE 0 END
                WHERE race=? AND status='open'""", (now, code, race))
+        if _queue_results:
+            # Snapshot display names so retries and restarts keep the same page boundaries.
+            rows = sql("""SELECT COALESCE(NULLIF(TRIM(a.nickname),''),a.name), SUM(s.payout)
+                          FROM stakes s JOIN account a ON a.name_key=s.player
+                          WHERE s.race=? AND s.status='settled' AND s.payout>0 AND a.is_bot=0
+                          GROUP BY s.player ORDER BY 2 DESC,s.player""", (race,)).fetchall()
+            sql("INSERT INTO telegram_outbox(race,winners) VALUES(?,?)", (race, json.dumps(rows)))
     sql("UPDATE races SET status=?,finished=? WHERE id=?",
         ("cancelled" if phase == "open" else "settled", now, race))
     return winners

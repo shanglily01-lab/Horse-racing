@@ -12,7 +12,7 @@ import time
 RUN = """
 import http.server, telegram, visits, runpy
 from pathlib import Path
-telegram.announce = lambda *args: None
+telegram.configure = telegram.configured = lambda: False
 visits.hit = lambda *args: None
 real = http.server.ThreadingHTTPServer
 def isolated(addr, handler):

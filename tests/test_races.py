@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import tempfile
@@ -13,6 +14,7 @@ import journal
 import operations
 import rooms
 import slips
+import telegram
 
 
 class RaceTests(unittest.TestCase):
@@ -64,6 +66,82 @@ class RaceTests(unittest.TestCase):
         journal.initialize()
         journal.initialize()
         self.assertEqual(db.coins_of("tester"),600)
+
+    def test_telegram_recovery_and_aggregation(self):
+        self.assertFalse(self.bet("a", 5))
+        self.assertFalse(self.bet("b", 10))
+        self.sql("UPDATE account SET nickname='小马 & A' WHERE name_key='tester'")
+        journal.close(self.race, self.code, 3)
+        with patch.object(journal, "_queue_results", True):
+            journal.initialize(telegram_enabled=True)
+            journal.initialize(telegram_enabled=True)
+            rows = self.sql("SELECT winners FROM telegram_outbox")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(json.loads(rows[0][0]), [["小马 & A", 45]])
+            with patch.object(telegram, "_post", return_value={"ok": True}) as post:
+                telegram._deliver_one()
+                telegram._deliver_one()
+                post.assert_called_once()
+                self.assertIn("小马 &amp; A", post.call_args.args[0])
+            self.assertEqual(self.sql("SELECT * FROM telegram_outbox"), [])
+
+    def test_telegram_photo_fallback(self):
+        with patch.object(journal, "_queue_results", True), patch.dict(
+                os.environ, TELEGRAM_BOT_TOKEN="dummy", TELEGRAM_CHAT_ID="test"), patch.object(
+                telegram, "_open") as send:
+            self.assertFalse(self.bet())
+            journal.close(self.race, self.code, 3)
+            journal.settle(self.race)
+            send.return_value.__enter__.return_value.read.side_effect = [
+                b'{"ok":false,"error_code":400}', b'{"ok":true}']
+            telegram._deliver_one()
+            photo, text = [call.args[0] for call in send.call_args_list]
+            self.assertTrue(photo.full_url.endswith("/sendPhoto"))
+            self.assertTrue(text.full_url.endswith("/sendMessage"))
+            for request in (photo, text):
+                self.assertIn(b"tester", request.data)
+                self.assertIn(b"150", request.data)
+            self.assertFalse(self.sql("SELECT * FROM telegram_outbox"))
+
+    def test_telegram_pages_and_retry(self):
+        winners = [[f"P{i:03d}🐎", 300-i] for i in range(300)]
+        with patch.object(journal, "_queue_results", True):
+            journal.close(self.race, self.code, 3)
+            journal.settle(self.race)
+            self.assertEqual(self.sql("SELECT winners FROM telegram_outbox"), [("[]",)])
+            with journal.transaction() as sql:
+                sql("UPDATE telegram_outbox SET winners=?", (json.dumps(winners),))
+            sent = []
+            def post(text, shot):
+                if len(sent) == 1 and not failed:
+                    failed.append(text)
+                    return {"ok": False, "error_code": 429, "parameters": {"retry_after": 30}}
+                sent.append((text, shot))
+                return {"ok": True}
+            failed = []
+            with patch.object(telegram, "_post", side_effect=post), patch.dict(
+                    os.environ, TELEGRAM_BOT_TOKEN="dummy"):
+                telegram._deliver_one()
+                with self.assertLogs(level="WARNING"):
+                    self.assertGreaterEqual(telegram._deliver_one(), 30)
+                journal.initialize(telegram_enabled=True)
+                self.assertEqual(self.sql("SELECT page,attempts FROM telegram_outbox"), [(1, 1)])
+                telegram._deliver_one()
+                self.assertEqual(len(sent), 1)
+                self.sql("UPDATE telegram_outbox SET due=0")
+                for _ in range(20):
+                    telegram._deliver_one()
+            self.assertEqual(self.sql("SELECT * FROM telegram_outbox"), [])
+            self.assertEqual(failed[0], sent[1][0])
+            self.assertIsNotNone(sent[0][1])
+            for i, (text, shot) in enumerate(sent):
+                self.assertLessEqual(len(text.encode("utf-16-le")) // 2, 4096 if i else 1024)
+                if i:
+                    self.assertIsNone(shot)
+            body = "".join(text for text, _ in sent)
+            self.assertNotIn("[BOT]", body)
+            for name, won in winners:
+                self.assertEqual(body.count(f"<b>{name}</b> won <b>{won}</b>"), 1)
 
     def test_restart(self):
         self.bet()
