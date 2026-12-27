@@ -109,7 +109,7 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(len(slot["feed"]), 5)
             self.assertNotIn("[BOT]", text)
             self.assertNotIn("Includes simulated players", text)
-            self.assertIn("<b>Simulation</b>", text)
+            self.assertNotIn("Simulation", text)
             self.assertIn("<b>tester</b> won <b>3</b>", text)
             self.assertLess(text.index("tester"), text.index("Guest"))
             for winner in slot["feed"]:
@@ -126,8 +126,21 @@ class RaceTests(unittest.TestCase):
             post.assert_called_once()
             text = post.call_args.args[0]
             self.assertIn("<b>Guest</b> won <b>30</b>", text)
+            self.assertNotIn("Simulation", text)
+            self.assertNotIn("[BOT]", text)
             self.assertNotIn("tester", text)
             self.assertEqual(self.sql("SELECT COUNT(*) FROM bet_history"), [(0,)])
+
+    def test_telegram_mixed_pagination(self):
+        players = [(f"Player{i}", 12) for i in range(120)]
+        simulated = [(f"Guest{i}", 30) for i in range(5)]
+        pages = telegram._pages(1, 100, "2-5", 3, dict(players=players, simulated=simulated))
+        self.assertGreater(len(pages), 1)
+        body = "".join(pages)
+        self.assertNotIn("Simulation", body)
+        self.assertNotIn("[BOT]", body)
+        for name, amount in players + simulated:
+            self.assertEqual(body.count(f"<b>{name}</b> won <b>{amount}</b>"), 1)
 
     def test_telegram_photo_fallback(self):
         with patch.object(journal, "_queue_results", True), patch.dict(

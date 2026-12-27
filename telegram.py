@@ -111,7 +111,7 @@ def _play_button():
 
 
 def _pages(table_id, round_no, code, odds, winners):
-    # Existing queued pages use a flat list. Preserve their page boundaries on upgrade.
+    # Older snapshots use a flat list. Preserve page boundaries for in-flight retries.
     simulated = winners.get("simulated", []) if isinstance(winners, dict) else []
     players = winners["players"] if isinstance(winners, dict) else winners
     winners = players + sorted(simulated, key=lambda row: -row[1])
@@ -120,18 +120,19 @@ def _pages(table_id, round_no, code, odds, winners):
     page = title + "\n" + result + "\n"
     footer = _footer()
     pages = []
+    reserved = 0
     for index, (name, won) in enumerate(winners):
         name = " ".join(str(name or "").split())[:64] or "Player"
         line = f"\n{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>"
         limit = MESSAGE_LIMIT if pages else CAPTION_LIMIT
-        heading = "\n<b>Simulation</b>" if index == len(players) else ""
-        if len((page + heading + line + footer).encode("utf-16-le")) > limit * 2:
+        # Keep the former section heading's 18 UTF-16 units in the budget only.
+        if index == len(players):
+            reserved = 18
+        if len((page + line + footer).encode("utf-16-le")) > (limit - reserved) * 2:
             pages.append(page.rstrip() + footer)
             page = f"{title} · Winners ({len(pages) + 1})\n"
             footer = ""
-            if index >= len(players):
-                heading = "\n<b>Simulation</b>"
-        page += heading + line
+        page += line
     pages.append(page.rstrip() + footer)
     return pages
 
