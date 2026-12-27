@@ -3,6 +3,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -53,6 +54,21 @@ class UpgradeTests(unittest.TestCase):
             upgrade.upgrade(self.root, self.stage, self.original)
         self.assertEqual((self.root / "server.py").read_text(), "new")
         self.assertEqual((self.root / ".env").read_text(), "KEEP=1")
+        self.assertEqual(self.conf.read_text(), self.original)
+
+    def test_public_retry(self):
+        with patch.object(upgrade.time, "sleep"), patch.object(
+                upgrade, "run", side_effect=[subprocess.CalledProcessError(22, "curl"),
+                                             "old", "menu-feedback"]) as request:
+            upgrade.check_public()
+            self.assertEqual(request.call_count, 3)
+
+    def test_public_failure_keeps_new_version(self):
+        with patch.object(upgrade, "ready"), patch.object(upgrade.time, "sleep"):
+            upgrade.run.return_value = "old"
+            with self.assertRaisesRegex(SystemExit, "公网验证失败"):
+                upgrade.upgrade(self.root, self.stage, self.original)
+        self.assertEqual((self.root / "server.py").read_text(), "new")
         self.assertEqual(self.conf.read_text(), self.original)
 
     def test_rollback_before_reopening(self):

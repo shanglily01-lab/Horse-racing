@@ -232,6 +232,21 @@ def ready(new):
     raise RuntimeError("服务检查未通过，请查看 journalctl -u horse-racing -n 80")
 
 
+def check_public():
+    for attempt in range(5):
+        try:
+            page = run("curl", "-fsS", "--max-time", "10", "https://" + HOST + "/")
+            if "menu-feedback" in page:
+                return
+            reason = "首页缺少新版意见箱"
+        except (subprocess.SubprocessError, OSError) as error:
+            reason = str(error)
+        if attempt < 4:
+            print("公网尚未确认，2 秒后重试…", flush=True)
+            time.sleep(2)
+    sys.exit("本机升级已完成，公网验证失败：{}。未回滚，请检查 Nginx、DNS 和缓存，勿重复部署。".format(reason))
+
+
 def upgrade(root, stage, config):
     db = root / "data/racing.sqlite"
     BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -274,8 +289,7 @@ def upgrade(root, stage, config):
     # No database rollback once public traffic could have reached the new version.
     gate(config)
     print("本机 V2.1 检查通过，已恢复站点配置。备份目录", backup)
-    page = run("curl", "-fsS", "--max-time", "15", "https://" + HOST + "/")
-    require("menu-feedback" in page, "本机已升级，公网未返回新版。检查 DNS、代理或缓存，不自动回退")
+    check_public()
     print("公网首页已确认包含新版意见箱 https://" + HOST + "/")
 
 
