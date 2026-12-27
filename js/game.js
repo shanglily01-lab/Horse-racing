@@ -13,7 +13,7 @@ const TEXT = {
     inviteCode: "INVITE CODE (OPTIONAL)", inviteBlank: "Leave blank if you have no code",
     inviteText: "Your code is your account name. A friend who enters it when registering makes the invite succeed. You get 200 coins right away.",
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
-    checkinDone: "Already checked in today", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
+    checkinDone: "CHECKED IN TODAY", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
     stakeHint: "Bet size: 1–300",
     last10: "MY LAST 10 RACES", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
@@ -79,7 +79,7 @@ const TEXT = {
     inviteCode: "邀请码（选填）", inviteBlank: "没有邀请码可以不填",
     inviteText: "邀请码就是你的账号。好友注册时填上这个码，就算邀请成功，你马上得 200 金币。",
     copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
-    checkinDone: "今天已经签过了", checkinBtn: "签到", perTap: "每次金币",
+    checkinDone: "今日已签到", checkinBtn: "签到", perTap: "每次金币",
     stakeHint: "单次下注设置：1～300",
     last10: "近 10 场", roundCol: "场次", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
@@ -174,6 +174,7 @@ const MESSAGES = {
   "Can't claim now": "现在不能领取",
   "That invite code is wrong": "邀请码不对",
   "Already checked in today": "今天已经签过了",
+  "Checked in! +100 coins": "签到成功，+100 金币",
   "Try again": "请再试一次",
 };
 let lang = localStorage.getItem("horse-lang") === "zh" ? "zh" : "en";
@@ -1003,6 +1004,9 @@ function paintHints() {
   if (state && (state.phase === "result" || pastFinish())) lines.push(t("nextSoon"));
   hint.textContent = lines.join(" ");
   quick.hidden = !(clientToken() && profile && !profile.checked);
+  const menu = document.querySelector("#menu-checkin");
+  menu.disabled = Boolean(profile && profile.checked);
+  menu.querySelector("span").textContent = t(menu.disabled ? "checkinDone" : "checkin");
   const refund = document.querySelector("#refund");
   if (refund) refund.title = t("clearHint");
 }
@@ -1687,20 +1691,21 @@ function closeProfile() {
 const bonusMask = document.querySelector("#bonus-mask");
 const bonusForm = document.querySelector("#bonus-form");
 let bonusKind = "";
+let checkingIn = false;
 
 function openBonus(kind) {
   bonusKind = kind;
   closeMenu();
-  const done = Boolean(profile && profile.checked);
+  if (kind === "checkin" && profile && profile.checked) return closeBonus();
   document.querySelector("#bonus-title").textContent = t(kind);
   document.querySelector("#bonus-text").textContent = kind === "invite"
     ? t("inviteText")
-    : (done ? t("checkinDone") : t("checkinText"));
+    : t("checkinText");
   const code = document.querySelector("#bonus-code");
   code.hidden = kind !== "invite";
   code.textContent = kind === "invite" && profile ? profile.name || profile.code || "" : "";
   const go = document.querySelector("#bonus-go");
-  go.hidden = kind === "checkin" && done;
+  go.disabled = kind === "checkin" && checkingIn;
   go.textContent = kind === "invite" ? t("copy") : t("checkinBtn");
   document.querySelector("#bonus-error").textContent = "";
   bonusMask.hidden = false;
@@ -1959,17 +1964,33 @@ bonusForm.addEventListener("submit", async (event) => {
     }
     return;
   }
-  const token = sessionStorage.getItem(TOKEN_KEY) || "";
+  if (checkingIn || (profile && profile.checked)) return;
+  const token = clientToken();
+  checkingIn = true;
+  document.querySelector("#bonus-go").disabled = true;
   const payload = await authPost("/api/checkin", { token });
-  if (!payload.ok) {
-    document.querySelector("#bonus-error").textContent = say(payload.message || "Try again");
+  checkingIn = false;
+  document.querySelector("#bonus-go").disabled = false;
+  if (clientToken() !== token) return;
+  const already = payload.message === "Already checked in today";
+  if (!payload.ok && !already) {
+    if (bonusKind === "checkin") {
+      document.querySelector("#bonus-error").textContent = say(payload.message || "Try again");
+    }
     if (payload.profile) showUser(payload.profile);
     return;
   }
-  showUser(payload.profile);
-  document.querySelector("#bonus-text").textContent = t("checkinDone");
-  document.querySelector("#bonus-go").hidden = true;
-  document.querySelector("#bonus-error").textContent = "";
+  if (bonusKind === "checkin") closeBonus();
+  showUser(payload.profile || { ...profile, checked: true });
+  if (payload.profile) adoptPurse(payload.profile.coins);
+  const receipt = already ? payload.message : "Checked in! +100 coins";
+  note = receipt;
+  noteEl.textContent = say(note);
+  setTimeout(() => {
+    if (note !== receipt) return;
+    note = "";
+    noteEl.textContent = "";
+  }, 3500);
 });
 document.querySelector("#profile-cancel").addEventListener("click", closeProfile);
 profileMask.addEventListener("click", (event) => {
