@@ -113,23 +113,25 @@ def _play_button():
 def _pages(table_id, round_no, code, odds, winners):
     # Existing queued pages use a flat list. Preserve their page boundaries on upgrade.
     simulated = winners.get("simulated", []) if isinstance(winners, dict) else []
-    if isinstance(winners, dict):
-        winners = winners["players"] + sorted(simulated, key=lambda row: -row[1])
+    players = winners["players"] if isinstance(winners, dict) else winners
+    winners = players + sorted(simulated, key=lambda row: -row[1])
     title = f"<b>Race {round_no}</b> · Table {table_id}"
-    disclosure = "\n\n<i>Includes simulated players</i>" if simulated else ""
     result = f"Result <b>{html.escape(str(code))}</b> · Odds <b>{odds}</b>"
     page = title + "\n" + result + "\n"
-    footer = disclosure + _footer()
+    footer = _footer()
     pages = []
     for index, (name, won) in enumerate(winners):
         name = " ".join(str(name or "").split())[:64] or "Player"
         line = f"\n{_cheer(won, index)} <b>{html.escape(name)}</b> won <b>{won}</b>"
         limit = MESSAGE_LIMIT if pages else CAPTION_LIMIT
-        if len((page + line + footer).encode("utf-16-le")) > limit * 2:
+        heading = "\n<b>Simulation</b>" if index == len(players) else ""
+        if len((page + heading + line + footer).encode("utf-16-le")) > limit * 2:
             pages.append(page.rstrip() + footer)
             page = f"{title} · Winners ({len(pages) + 1})\n"
-            footer = disclosure
-        page += line
+            footer = ""
+            if index >= len(players):
+                heading = "\n<b>Simulation</b>"
+        page += heading + line
     pages.append(page.rstrip() + footer)
     return pages
 

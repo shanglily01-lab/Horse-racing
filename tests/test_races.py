@@ -108,6 +108,8 @@ class RaceTests(unittest.TestCase):
             text = post.call_args.args[0]
             self.assertEqual(len(slot["feed"]), 5)
             self.assertNotIn("[BOT]", text)
+            self.assertNotIn("Includes simulated players", text)
+            self.assertIn("<b>Simulation</b>", text)
             self.assertIn("<b>tester</b> won <b>3</b>", text)
             self.assertLess(text.index("tester"), text.index("Guest"))
             for winner in slot["feed"]:
