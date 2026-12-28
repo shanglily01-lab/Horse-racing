@@ -1,7 +1,9 @@
 """Tables of 300. The browser only displays the table this player is seated at."""
 
 import json
+import logging
 import os
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,6 +21,7 @@ import telegram
 import time
 import slips
 import visits
+import promotions
 
 ROOT = Path(__file__).resolve().parent
 
@@ -42,6 +45,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path.startswith("/go/"):
+            ticket = ""
+            if "prefetch" not in (self.headers.get("Sec-Purpose", "") + self.headers.get("Purpose", "")).lower():
+                try:
+                    ticket = promotions.landing(path[4:].rstrip("/").lower())
+                except Exception:
+                    logging.exception("Could not record promotion visit")
+            self.send_response(302)
+            self.send_header("Location", "/")
+            if ticket:
+                secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+                self.send_header("Set-Cookie", f"jp_promo={ticket}; Max-Age={promotions.WINDOW}; "
+                                 f"Path=/api/register; HttpOnly; SameSite=Lax{secure}")
+            self.end_headers()
+            return
         if path == "/api/health":
             self._json({"ok": time.time() - operations.status["tick"] < 10})
             return
@@ -172,7 +190,12 @@ class Handler(SimpleHTTPRequestHandler):
             if kicked:
                 return kicked
         if path == "/api/register":
-            message, token, name = accounts.register(body.get("name", ""), body.get("password", ""), body.get("invite", ""), visits.client_ip(self))
+            try:
+                cookie = SimpleCookie(self.headers.get("Cookie", "")).get("jp_promo")
+            except CookieError:
+                cookie = None
+            message, token, name = accounts.register(body.get("name", ""), body.get("password", ""),
+                body.get("invite", ""), visits.client_ip(self), cookie.value if cookie else "")
             profile = accounts.activate(token) if not message else None
         elif path == "/api/login":
             message, token, name = accounts.login(body.get("name", ""), body.get("password", ""))
@@ -280,6 +303,8 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": True, "message": ""}
         if not accounts.admin_who(token):
             return {"ok": False, "message": "请重新登录"}
+        if path == "/api/admin/promotions":
+            return promotions.admin_request(body)
         if path == "/api/admin/feedback":
             return feedback.admin_request(token, body)
         if path == "/api/admin/password":

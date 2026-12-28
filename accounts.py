@@ -11,6 +11,7 @@ import db
 import mail
 import pay
 import journal
+import promotions
 
 DATA = Path(__file__).resolve().parent / "data" / "users.json"
 ORDERS = Path(__file__).resolve().parent / "data" / "orders.json"
@@ -66,7 +67,7 @@ def _check_password(password):
     return ""
 
 
-def register(name, password, invite="", ip=""):
+def register(name, password, invite="", ip="", promotion=""):
     name = str(name or "").strip()
     password = str(password or "")
     invite = str(invite or "").strip()
@@ -108,6 +109,7 @@ def register(name, password, invite="", ip=""):
         if host is not None:
             db.set_coins(host_key, host["coins"])
             db.log_coins(host_key, "invite", INVITE_COINS, host["coins"], users[key]["name"])
+        promotions.convert(promotion)
         token = _issue(users[key]["name"])
         return "", token, users[key]["name"]
 

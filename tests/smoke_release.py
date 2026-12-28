@@ -24,11 +24,15 @@ runpy.run_module('server', run_name='__main__')
 """
 
 
-def call(port, path, body=None):
+def call(port, path, body=None, cookie=""):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
     try:
-        client.request("GET" if body is None else "POST", path, json.dumps(body) if body else None)
+        client.request("GET" if body is None else "POST", path, json.dumps(body) if body else None,
+                       headers={"Cookie": cookie} if cookie else {})
         res = client.getresponse()
+        if path.startswith("/go/"):
+            assert res.status == 302 and res.getheader("Location") == "/"
+            return res.getheader("Set-Cookie").split(";", 1)[0]
         assert res.status == 200, (path, res.status)
         raw = res.read()
         if path.startswith("/api/"):
@@ -66,8 +70,16 @@ def smoke(root, n):
         assert token
         status = call(port, "/api/admin/status", {"token":token})
         assert status["ok"]
+        channel = "/api/admin/promotions"
+        assert not call(port, channel, {})["ok"]
+        cookie = ""
+        if not n:
+            assert call(port, channel, dict(token=token, action="create", label="Test", code="demo"))["ok"]
+            cookie = call(port, "/go/demo")
         player = call(port, "/api/login" if n else "/api/register",
-                      {"name":"suggestion", "password":"localfixture"})["token"]
+                      {"name":"suggestion", "password":"localfixture"}, cookie)["token"]
+        report = call(port, channel, {"token": token})["rows"]
+        assert [(r["code"], r["visits"], r["signups"]) for r in report] == [("demo", 1, 1)]
         assert player
         if n == 0:
             submitted = call(port, "/api/feedback", {"token":player, "action":"submit",

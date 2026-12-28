@@ -15,7 +15,7 @@ if (-not (Test-Path $tar)) {
 
 $entries = @("assets","css","js","deploy","index.html","admin.html","requirements.txt",
     "accounts.py","ads.py","bots.py","db.py","engine.py","feedback.py","journal.py","mail.py","operations.py",
-    "pay.py","rooms.py","server.py","slips.py","telegram.py","visits.py")
+    "pay.py","promotions.py","rooms.py","server.py","slips.py","telegram.py","visits.py")
 $files = $entries | ForEach-Object { "$name/$_" }
 & $tar -czf $archive '--exclude=assets/race.gif' '--exclude=assets/race-640x360.*' -C $parent @files
 if ($LASTEXITCODE -ne 0) { throw "打包失败" }

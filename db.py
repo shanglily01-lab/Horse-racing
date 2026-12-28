@@ -17,6 +17,15 @@ _ready = False
 _ready_lock = threading.Lock()
 
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS promotions (
+        code TEXT PRIMARY KEY, label TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+        created INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS promotion_daily (
+        code TEXT NOT NULL, day TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0,
+        signups INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(code,day))""",
+    """CREATE TABLE IF NOT EXISTS promotion_tickets (
+        ticket TEXT PRIMARY KEY, code TEXT NOT NULL, day TEXT NOT NULL, expires INTEGER NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS promotion_expiry ON promotion_tickets(expires)",
     """
     CREATE TABLE IF NOT EXISTS feedback (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

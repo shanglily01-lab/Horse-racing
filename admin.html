@@ -136,6 +136,16 @@
     .metrics section { padding:22px;color:#c9c2b4 }
     .metrics strong { display:block;margin-top:12px;font-size:18px;color:#ffda81 }
     .metrics .alert { color:#ff916c }
+    .promo-bar {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:20px 0 12px}
+    .promo-bar strong {margin-right:auto}
+    .promo-bar select {width:auto;margin:0}
+    .promo-list {min-width:760px;margin-top:0}
+    .promo-list td {vertical-align:middle;font-variant-numeric:tabular-nums}
+    .promo-list td:first-child {max-width:190px;overflow-wrap:anywhere}
+    .promo-list input {min-width:230px;margin:0;font-size:13px}
+    .promo-list button {white-space:nowrap}
+    .promo-help {line-height:1.7}
+    #promo-create .error:empty {display:none}
     .app aside { background:#151619 }
     .app nav button { border-radius:8px;padding:11px 14px }
     .app nav button.on { background:#f6c45f;color:#18140b }
@@ -175,6 +185,7 @@
         <button type="button" data-view="checkins">每日签到</button>
         <button type="button" data-view="invites">邀请用户</button>
         <button type="button" data-view="visits">访问统计</button>
+        <button type="button" data-view="promotions">推广链接</button>
         <button type="button" data-view="ads">广告</button>
         <button type="button" data-view="odds">倍率概率</button>
         <button type="button" data-view="data">数据管理</button>
@@ -206,7 +217,7 @@
   </div>
   <script>
     const KEY = "horse-admin";
-    const TITLES = { feedback: "意见箱", status: "运行监控", users: "注册用户", coins: "金币流水", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", ads: "广告", odds: "倍率概率", data: "数据管理" };
+    const TITLES = { feedback: "意见箱", status: "运行监控", users: "注册用户", coins: "金币流水", manage: "管理用户", deposits: "用户充值", payouts: "提现", checkins: "每日签到", invites: "邀请用户", visits: "访问统计", promotions: "推广链接", ads: "广告", odds: "倍率概率", data: "数据管理" };
     const CHANNELS = { alipay: "支付宝", wechat: "微信", usdt: "USDT", manual: "手工" };
     let token = sessionStorage.getItem(KEY) || "";
     let view = "users";
@@ -406,6 +417,7 @@
       else if (next === "payouts") await paintPayouts(root);
       else if (next === "checkins") await paintCheckins(root);
       else if (next === "invites") await paintInvites(root);
+      else if (next === "promotions") await paintPromotions(root);
       else if (next === "ads") await paintAds(root);
       else if (next === "odds") await paintOdds(root);
       else if (next === "data") await paintData(root);
@@ -718,6 +730,80 @@
           <thead><tr><th>用户</th><th>日期</th><th>金币</th><th>时间</th></tr></thead>
           <tbody>${rows.map((row) => `<tr><td>${esc(row.user)}</td><td>${esc(row.date)}</td><td>+${row.coins}</td><td>${when(row.time)}</td></tr>`).join("") || `<tr><td colspan="4">还没有签到</td></tr>`}</tbody>
         </table></div>`;
+    }
+
+    async function paintPromotions(root) {
+      root.innerHTML = `
+        <form class="panel" id="promo-create">
+          <div class="row">
+            <label>渠道名称<input name="label" placeholder="例如 Telegram 频道" required maxlength="50"></label>
+            <label>链接标识（选填）<input name="code" placeholder="例如 tg01，留空自动生成" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,39}"></label>
+            <button class="gold" type="submit">创建推广链接</button>
+          </div>
+          <p class="note promo-help">标识用英文字母或数字开头，可包含短横线和下划线。创建后复制链接投放，不影响好友邀请奖励。</p>
+          <p class="error" role="alert"></p>
+        </form>
+        <div class="promo-bar"><strong>渠道表现</strong>
+          <select aria-label="访问日期"><option value="0">全部时间</option><option value="1">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select>
+          <button class="ghost" type="button">刷新</button>
+        </div>
+        <div class="metrics"></div>
+        <div class="panel scroll" style="margin-top:14px"><table class="promo-list">
+          <thead><tr><th>渠道</th><th>专属链接</th><th>访问量</th><th>注册人数</th><th>转化率</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p class="note promo-help">按服务器访问日期统计。每次打开有效链接计一次访问，刷新游戏首页不重复计算。注册归入同一浏览器最近 7 天内最后一次有效推广访问，每次访问最多计一次注册。转化率 = 注册人数 ÷ 访问量。暂停后保留历史数据，已产生的访问仍可转化。</p>`;
+      const form = root.querySelector("#promo-create");
+      const days = root.querySelector(".promo-bar select");
+      const error = form.querySelector(".error");
+      const list = root.querySelector("tbody");
+      const metrics = root.querySelector(".metrics");
+      const rate = (n, total) => total ? (100*n/total).toFixed(2) + "%" : "—";
+      let busy = false;
+      async function update(params = {}) {
+        if (busy) return;
+        busy = true;
+        error.textContent = "";
+        const controls = [days, ...root.querySelectorAll("button")];
+        controls.forEach(el => el.disabled = true);
+        try {
+          const result = await api("/api/admin/promotions", {days: Number(days.value), ...params});
+          if (!result.ok) { error.textContent = result.message || "操作失败"; return; }
+          if (params.action === "create") form.reset();
+          const rows = result.rows;
+          const visits = rows.reduce((n, r) => n + r.visits, 0);
+          const signups = rows.reduce((n, r) => n + r.signups, 0);
+          metrics.innerHTML = [["访问量", visits], ["注册人数", signups], ["注册转化率", rate(signups, visits)]]
+            .map(([label, value]) => `<section>${label}<strong>${value}</strong></section>`).join("");
+          list.innerHTML = rows.map(r => `<tr data-code="${esc(r.code)}">
+            <td>${esc(r.label)}</td><td><input readonly aria-label="推广链接" value="${esc(location.origin + "/go/" + r.code)}"></td>
+            <td>${r.visits}</td><td>${r.signups}</td><td>${rate(r.signups,r.visits)}</td>
+            <td><span class="tag ${r.enabled ? "ok" : "no"}">${r.enabled ? "投放中" : "已暂停"}</span></td>
+            <td><div class="tools"><button type="button" class="ghost" data-copy>复制</button>
+              <button type="button" class="ghost" data-enable="${!r.enabled}">${r.enabled ? "暂停" : "启用"}</button></div></td>
+          </tr>`).join("") || '<tr><td colspan="7">还没有推广链接，请先创建渠道。</td></tr>';
+        } catch { error.textContent = "未能更新渠道，请刷新后重试。"; }
+        finally { controls.forEach(el => el.disabled = false); busy = false; }
+      }
+      form.onsubmit = event => {
+        event.preventDefault();
+        update({action:"create", label:form.elements.label.value, code:form.elements.code.value});
+      };
+      days.onchange = root.querySelector(".promo-bar button").onclick = () => update();
+      list.onclick = async event => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        const tr = button.closest("tr");
+        if (button.hasAttribute("data-copy")) {
+          const input = tr.querySelector("input");
+          try { await navigator.clipboard.writeText(input.value); button.textContent = "已复制"; }
+          catch { input.select(); button.textContent = "请手动复制"; }
+          setTimeout(() => button.textContent = "复制", 1800);
+        } else {
+          update({action:"toggle", code:tr.dataset.code, enabled:button.dataset.enable === "true"});
+        }
+      };
+      await update();
     }
 
     async function paintVisits(root, day) {

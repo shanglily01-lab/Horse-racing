@@ -34,7 +34,7 @@ def stage_release(source, work):
     files = [Path(name) for name in (
         "index.html", "admin.html", "requirements.txt", "accounts.py", "ads.py", "bots.py",
         "db.py", "engine.py", "feedback.py", "journal.py", "mail.py", "operations.py",
-        "pay.py", "rooms.py", "server.py", "slips.py", "telegram.py", "visits.py",
+        "pay.py", "promotions.py", "rooms.py", "server.py", "slips.py", "telegram.py", "visits.py",
     )]
     for folder in ("css", "js", "assets"):
         files.extend(p.relative_to(source) for p in (source / folder).rglob("*") if p.is_file())
