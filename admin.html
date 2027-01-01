@@ -1020,7 +1020,7 @@
       const rows = payload.rows || [];
       root.innerHTML = `
         <div class="stats"><div class="stat"><span>邀请记录</span><b>${rows.length}</b></div></div>
-        <p class="note">好友注册时填上邀请码就算成功，邀请人得 200 金币。被邀请的人只拿注册的 500。邀请码就是邀请人的账号。</p>
+        <p class="note">每个账号累计最多邀请 3 人，每成功邀请 1 人奖励 200 金币。已满 3 人的账号不能继续邀请。被邀请的人只拿注册的 500。邀请码就是邀请人的账号。</p>
         <div class="panel"><table>
           <thead><tr><th>新用户</th><th>邀请人</th><th>邀请人得到</th><th>时间</th></tr></thead>
           <tbody>${rows.map((row) => `<tr><td>${esc(row.user)}</td><td>${esc(row.host)}</td><td>${row.coins}</td><td>${when(row.time)}</td></tr>`).join("") || `<tr><td colspan="4">还没有邀请</td></tr>`}</tbody>

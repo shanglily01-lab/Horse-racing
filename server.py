@@ -405,7 +405,7 @@ class Handler(SimpleHTTPRequestHandler):
             values = body.get("values")
             if body.get("table") == "account" and isinstance(key, dict) and isinstance(values, dict) and "coins" in values:
                 before = db.coins_of(key.get("name_key"))
-            message, applied = db.data_save(body.get("table"), body.get("key"), body.get("values"))
+            message, applied = accounts.save_admin_data(body.get("table"), body.get("key"), body.get("values"))
             if message == "":
                 self._apply_account_edit(body.get("table"), body.get("key"), applied, before)
             return {"ok": message == "", "message": message}

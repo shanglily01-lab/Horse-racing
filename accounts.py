@@ -19,6 +19,8 @@ PAYOUTS = Path(__file__).resolve().parent / "data" / "payouts.json"
 START_COINS = 500
 CHECKIN_COINS = 100
 INVITE_COINS = 200
+INVITE_LIMIT = 3
+INVITE_FULL = "This code has reached its 3-person limit. Remove it or use another code."
 
 _lock = journal.wallet_lock
 _sessions = {}
@@ -83,6 +85,8 @@ def register(name, password, invite="", ip="", promotion=""):
         host = users.get(invite.lower()) if invite else None
         if invite and (host is None or invite.lower() == key or host.get("bot")):
             return "That invite code is wrong", "", ""
+        if host is not None and _invite_counts(users).get(invite.lower(), 0) >= INVITE_LIMIT:
+            return INVITE_FULL, "", ""
         salt = secrets.token_hex(16)
         users[key] = {
             "name": name,
@@ -612,9 +616,9 @@ def _write_list(path, rows):
 
 
 def _add_invite(user, host):
-    rows = _read_list(INVITES)
-    rows.append({"user": user, "host": host, "coins": INVITE_COINS, "time": int(time.time())})
-    _write_list(INVITES, rows)
+    with db.connect() as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO invites (user_name, host_name, coins, created) VALUES (?, ?, ?, ?)",
+                    (user, host, INVITE_COINS, int(time.time())))
 
 
 def _add_checkin(user, day):
@@ -639,12 +643,24 @@ def _staff(user, invites):
     }
 
 
+def _invite_rows(users):
+    # Keep historical rewards even after account deletion. Older accounts
+    # sometimes have only invitedBy, so include missing links once.
+    rows = _read_list(INVITES)
+    seen = {(row["host"].strip().lower(), row["user"].lower()) for row in rows}
+    for key, user in users.items():
+        host = (user.get("invitedBy") or "").strip()
+        if host and (host.lower(), key) not in seen:
+            rows.append({"user": user["name"], "host": host, "coins": INVITE_COINS,
+                         "time": int(user.get("created") or 0)})
+    return rows
+
+
 def _invite_counts(users):
     counts = {}
-    for user in users.values():
-        host = str(user.get("invitedBy") or "").lower()
-        if host:
-            counts[host] = counts.get(host, 0) + 1
+    for row in _invite_rows(users):
+        host = row["host"].strip().lower()
+        counts[host] = counts.get(host, 0) + 1
     return counts
 
 
@@ -1090,13 +1106,26 @@ def admin_coin_log(name):
     }
 
 
+def save_admin_data(table, key, values):
+    fields = {"account": {"invited_by"}, "invites": {"host_name", "user_name"}}
+    if not isinstance(values, dict) or not fields.get(str(table), set()).intersection(values):
+        return db.data_save(table, key, values)
+    # Only reject increases, so pre-existing over-limit records remain editable.
+    with _lock, db.atomic(), db.connect() as conn, conn.cursor() as cur:
+        before = _invite_counts(_load())
+        cur.execute("SAVEPOINT invite_edit")
+        message, applied = db.data_save(table, key, values)
+        if not message:
+            after = _invite_counts(_load())
+            if any(n > max(INVITE_LIMIT, before.get(host, 0)) for host, n in after.items()):
+                cur.execute("ROLLBACK TO invite_edit")
+                message, applied = "每个账号累计最多邀请 3 人", {}
+        cur.execute("RELEASE invite_edit")
+        return message, applied
+
+
 def admin_invites():
     with _lock:
-        rows = list(_read_list(INVITES))
-        seen = {str(row.get("user") or "").lower() for row in rows}
-        for user in _load().values():
-            host = user.get("invitedBy") or ""
-            if host and user["name"].lower() not in seen:
-                rows.append({"user": user["name"], "host": host, "coins": INVITE_COINS, "time": int(user.get("created") or 0)})
+        rows = _invite_rows(_load())
     rows.sort(key=lambda row: int(row.get("time") or 0), reverse=True)
     return rows

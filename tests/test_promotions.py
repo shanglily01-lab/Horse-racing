@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ class PromotionTests(unittest.TestCase):
         for ctx in [patch.dict(os.environ, RACING_DB=str(path)),
                     patch.object(db, "DB_FILE", path), patch.object(db, "_ready", False),
                     patch.object(accounts, "DATA", path.parent / "users.json"),
+                    patch.object(accounts, "INVITES", path.parent / "invites.json"),
                     patch.object(accounts, "_sessions", {}), patch.object(accounts, "_live", {})]:
             ctx.start()
             self.addCleanup(ctx.stop)
@@ -36,6 +38,36 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(db.coins_of("host"), accounts.START_COINS + accounts.INVITE_COINS)
         self.assertFalse(accounts.register("other", "testpass", promotion=ticket)[0])
         self.assertEqual(self.report(1), (1, 1))
+
+    def test_invite_limit_concurrent_and_optional_code(self):
+        self.assertFalse(accounts.register("Host", "pass")[0])
+        def signup(i):
+            return accounts.register(f"user{i}", "pass", " hOST ")[0]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(signup, range(6)))
+        self.assertEqual(results.count(""), 3)
+        self.assertEqual(results.count(accounts.INVITE_FULL), 3)
+        self.assertEqual(len(accounts.admin_invites()), 3)
+        self.assertEqual(db.coins_of("host"), accounts.START_COINS + 600)
+        ticket = promotions.landing("tg_01")
+        self.assertEqual(accounts.register("extra", "pass", "host", promotion=ticket),
+                         (accounts.INVITE_FULL, "", ""))
+        self.assertEqual(self.report(), (1, 0))
+        self.assertFalse(accounts.register("extra", "pass", promotion=ticket)[0])
+        self.assertEqual(self.report(), (1, 1))
+        error, _ = accounts.save_admin_data("account", {"name_key": "extra"}, {"invited_by": "Host"})
+        self.assertTrue(error)
+        self.assertFalse(accounts._load()["extra"].get("invitedBy"))
+        self.assertFalse(accounts.register("another", "pass", "extra")[0])
+
+    def test_invite_limit_keeps_history_and_legacy_links(self):
+        self.assertFalse(accounts.register("host", "pass")[0])
+        for i in range(3):
+            self.assertFalse(accounts.register(f"invited{i}", "pass", "host")[0])
+        db.save_invites(db.load_invites()[:2])
+        self.assertTrue(db.delete_user("invited0"))
+        self.assertEqual(accounts.register("extra", "pass", "host")[0], accounts.INVITE_FULL)
+        self.assertEqual(len(accounts.admin_invites()), 3)
 
     def test_expiry_pause_and_resume(self):
         expired = promotions.landing("tg_01")
