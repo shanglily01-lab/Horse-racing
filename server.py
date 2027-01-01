@@ -312,8 +312,7 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": message == "", "message": message}
         if path == "/api/admin/users":
             rows = accounts.admin_users()
-            for row in rows:
-                row["region"] = visits.region_of(row.get("ip"))
+            visits.fill_regions(rows)
             return {"ok": True, "message": "", "rows": rows}
         if path == "/api/admin/user/coins":
             payload = accounts.admin_coin_log(body.get("name", ""))
@@ -352,7 +351,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/admin/invites":
             return {"ok": True, "message": "", "rows": accounts.admin_invites()}
         if path == "/api/admin/visits":
-            return {"ok": True, "message": "", **visits.report(body.get("date", ""))}
+            return {"ok": True, "message": "", **visits.report(body.get("date", ""), body.get("page"))}
         if path == "/api/admin/data":
             if body.get("table"):
                 page = db.data_page(body.get("table"), body.get("q", ""), body.get("offset", 0))

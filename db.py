@@ -742,6 +742,67 @@ def _replace_recent(cur, rows):
         cur.executemany("INSERT INTO recent_races (code, odds, bet, won) VALUES (%s, %s, %s, %s)", payload)
 
 
+def _visit_legacy(cur, visits=None, geo=None):
+    # Preserve lazy JSON import without counting every row on every request.
+    for table, path, replace in (("visits", visits, _replace_visits), ("geo_cache", geo, _replace_geo)):
+        if path and not cur.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            data = _read_file(path)
+            if isinstance(data, dict) and data:
+                if not cur._cur.connection.in_transaction:
+                    cur.execute("BEGIN IMMEDIATE")
+                if not cur.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    replace(cur, data)
+
+
+def record_visit(day, ip, now, device, cutoff, legacy):
+    ensure()
+    with connect() as conn, conn.cursor() as cur:
+        _visit_legacy(cur, visits=legacy)
+        cur.execute("""
+            INSERT INTO visits(day, ip, hits, first_at, last_at, device)
+            VALUES (?, ?, 1, ?, ?, COALESCE(?, '—'))
+            ON CONFLICT(day, ip) DO UPDATE SET hits=hits+1,
+                first_at=MIN(first_at, excluded.first_at),
+                device=CASE WHEN excluded.last_at >= last_at THEN COALESCE(?, device) ELSE device END,
+                last_at=MAX(last_at, excluded.last_at)
+        """, (day, ip, now, now, device or None, device or None))
+        cur.execute("DELETE FROM visits WHERE day < ?", (cutoff,))
+
+
+def visit_snapshot(start, today, chosen, legacy, geo):
+    ensure()
+    with connect() as conn, conn.cursor() as cur:
+        _visit_legacy(cur, legacy, geo)
+        if not conn._raw.in_transaction:
+            cur.execute("BEGIN")
+        cur.execute("""SELECT day, SUM(hits), COUNT(*) FROM visits
+                       WHERE day BETWEEN ? AND ? GROUP BY day""", (start, today))
+        totals = {day: (hits, ips) for day, hits, ips in cur.fetchall()}
+        cur.execute("""SELECT v.ip, v.hits, v.first_at, v.last_at, v.device, g.region
+                       FROM visits v LEFT JOIN geo_cache g ON g.ip = v.ip
+                       WHERE v.day = ? ORDER BY v.last_at DESC, v.first_at DESC, v.ip""", (chosen,))
+        return totals, cur.fetchall()
+
+
+def cached_regions(ips, legacy):
+    ensure()
+    cache = {}
+    with connect() as conn, conn.cursor() as cur:
+        _visit_legacy(cur, geo=legacy)
+        for offset in range(0, len(ips), 500):
+            batch = ips[offset:offset+500]
+            slots = ",".join("?" for _ in batch)
+            cur.execute(f"SELECT ip, region FROM geo_cache WHERE ip IN ({slots})", batch)
+            cache.update(cur.fetchall())
+    return cache
+
+
+def cache_region(ip, region):
+    ensure()
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("INSERT OR IGNORE INTO geo_cache(ip, region) VALUES (?, ?)", (ip, region))
+
+
 def load_visits(legacy=None):
     ensure()
     with connect() as conn:

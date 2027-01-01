@@ -2,6 +2,8 @@
 
 import ipaddress
 import json
+import logging
+import queue
 import threading
 import time
 import urllib.request
@@ -41,64 +43,42 @@ def device_name(header):
 
 def hit(ip, device):
     ip = str(ip or "未知")[:64]
-    day = date.today().isoformat()
-    now = int(time.time())
-    with _lock:
-        book = _load(VISITS, {})
-        days = book.setdefault("days", {})
-        bucket = days.setdefault(day, {})
-        row = bucket.get(ip) or {"count": 0, "first": now, "device": device or "—"}
-        row["count"] = int(row.get("count") or 0) + 1
-        row["last"] = now
-        row["first"] = int(row.get("first") or now)
-        if device:
-            row["device"] = device
-        bucket[ip] = row
-        _trim(days)
-        _save(VISITS, book)
+    today = date.today()
+    cutoff = today - timedelta(days=KEEP_DAYS - 1)
+    db.record_visit(today.isoformat(), ip, int(time.time()), device, cutoff.isoformat(), VISITS)
 
 
-def report(day=""):
-    today = date.today().isoformat()
+PAGE_SIZE = 100
+
+
+def report(day="", page=None):
+    today = date.today()
     chosen = str(day or "")
     if not _day_ok(chosen):
-        chosen = today
-    with _lock:
-        days = dict((_load(VISITS, {}).get("days") or {}))
-    summary = []
-    for offset in range(14):
-        key = (date.today() - timedelta(days=offset)).isoformat()
-        bucket = days.get(key) or {}
-        views = sum(int(item.get("count") or 0) for item in bucket.values())
-        summary.append({"date": key, "views": views, "ips": len(bucket)})
-    bucket = days.get(chosen) or {}
-    rows = []
-    regions = {}
-    devices = {}
-    for ip, item in bucket.items():
-        place = _region(ip)
-        count = int(item.get("count") or 0)
-        name = item.get("device") or "—"
-        rows.append({
-            "ip": ip,
-            "region": place,
-            "device": name,
-            "count": count,
-            "first": int(item.get("first") or 0),
-            "last": int(item.get("last") or 0),
-        })
+        chosen = today.isoformat()
+    dates = [(today - timedelta(days=i)).isoformat() for i in range(14)]
+    totals, records = db.visit_snapshot(dates[-1], dates[0], chosen, VISITS, GEO)
+    pages = max(1, (len(records) + PAGE_SIZE - 1) // PAGE_SIZE)
+    try:
+        number = min(pages, max(1, int(page or 1)))
+    except (ValueError, TypeError, OverflowError):
+        number = 1
+    start = (number - 1) * PAGE_SIZE
+    rows, regions, devices = [], {}, {}
+    for index, (ip, count, first, last, device, cached) in enumerate(records):
+        place = cached or _uncached(ip)
+        name = device or "—"
         regions[place] = regions.get(place, 0) + count
         devices[name] = devices.get(name, 0) + count
-    rows.sort(key=lambda item: (-item["last"], -item["first"], item["ip"]))
+        if page is None or start <= index < start + PAGE_SIZE:
+            rows.append(dict(ip=ip, region=place, device=name, count=count, first=first, last=last))
     return {
-        "today": today,
-        "date": chosen,
-        "views": sum(item["count"] for item in rows),
-        "ips": len(rows),
-        "days": summary,
-        "regions": [{"name": name, "views": views} for name, views in sorted(regions.items(), key=lambda item: -item[1])],
-        "devices": [{"name": name, "views": views} for name, views in sorted(devices.items(), key=lambda item: -item[1])],
-        "rows": rows,
+        "today": dates[0], "date": chosen,
+        "views": sum(devices.values()), "ips": len(records),
+        "days": [dict(date=d, views=totals.get(d, (0, 0))[0], ips=totals.get(d, (0, 0))[1]) for d in dates],
+        "regions": [{"name": k, "views": v} for k, v in sorted(regions.items(), key=lambda x: -x[1])],
+        "devices": [{"name": k, "views": v} for k, v in sorted(devices.items(), key=lambda x: -x[1])],
+        "rows": rows, "page": number, "pages": pages,
     }
 
 
@@ -114,34 +94,60 @@ def _kind(ip):
     return "public"
 
 
-def region_of(ip):
-    ip = str(ip or "").strip()
-    if not ip:
-        return "—"
-    return _region(ip)
+_jobs = queue.Queue(maxsize=256)
+_pending = set()
+_retry = {}
+_worker = None
 
 
-def _region(ip):
-    kind = _kind(ip)
-    if kind == "local":
-        return "本机"
-    if kind == "lan":
-        return "局域网"
-    if kind != "public":
-        return "未知"
+def _resolve():
+    while True:
+        ip = _jobs.get()
+        success = False
+        try:
+            place = _lookup(ip)
+            if place:
+                db.cache_region(ip, place)
+                success = True
+        except Exception:
+            logging.exception("Could not update region cache")
+        finally:
+            with _lock:
+                _pending.discard(ip)
+                if not success:
+                    if len(_retry) >= 2048:
+                        _retry.pop(next(iter(_retry)))
+                    _retry[ip] = time.monotonic() + 600
+            _jobs.task_done()
+        time.sleep(1.5)
+
+
+def _schedule(ip):
+    global _worker
     with _lock:
-        cache = _load(GEO, {})
-        saved = cache.get(ip)
-    if isinstance(saved, str) and saved:
-        return saved
-    place = _lookup(ip)
-    if place:
-        with _lock:
-            cache = _load(GEO, {})
-            cache[ip] = place
-            _save(GEO, cache)
-        return place
-    return "未知"
+        if ip in _pending or _retry.get(ip, 0) > time.monotonic() or _jobs.full():
+            return
+        _retry.pop(ip, None)
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_resolve, daemon=True, name="visit-geo")
+            _worker.start()
+        _pending.add(ip)
+        _jobs.put_nowait(ip)
+
+
+def _uncached(ip):
+    kind = _kind(ip)
+    if kind == "public":
+        _schedule(ip)
+    return {"local": "本机", "lan": "局域网"}.get(kind, "未知")
+
+
+def fill_regions(rows):
+    ips = {str(row.get("ip") or "").strip() for row in rows}
+    cache = db.cached_regions(list(ips), GEO)
+    places = {ip: (cache.get(ip) or _uncached(ip)) if ip else "—" for ip in ips}
+    for row in rows:
+        row["region"] = places[str(row.get("ip") or "").strip()]
 
 
 def _lookup(ip):
@@ -163,26 +169,3 @@ def _day_ok(value):
     except ValueError:
         return False
     return True
-
-
-def _trim(days):
-    cutoff = (date.today() - timedelta(days=KEEP_DAYS - 1)).isoformat()
-    for key in list(days):
-        if key < cutoff:
-            days.pop(key, None)
-
-
-def _load(path, fallback):
-    try:
-        if path == VISITS:
-            return db.load_visits(path)
-        return db.load_geo(path)
-    except (OSError, ValueError, RuntimeError):
-        return json.loads(json.dumps(fallback))
-
-
-def _save(path, payload):
-    if path == VISITS:
-        db.save_visits(payload)
-    else:
-        db.save_geo(payload)

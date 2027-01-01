@@ -806,8 +806,12 @@
       await update();
     }
 
-    async function paintVisits(root, day) {
-      const payload = await api("/api/admin/visits", { date: day || "" });
+    let visitRequest = 0;
+    async function paintVisits(root, day, page = 1) {
+      const request = ++visitRequest;
+      if (!root.children.length) root.textContent = "正在读取访问统计…";
+      const payload = await api("/api/admin/visits", { date: day || "", page });
+      if (request !== visitRequest || view !== "visits") return;
       if (!payload.ok) {
         root.innerHTML = `<p class="error">${esc(payload.message || "没有读到访问记录")}</p>`;
         return;
@@ -822,7 +826,7 @@
           <div class="stat"><span>独立 IP</span><b>${payload.ips || 0}</b></div>
           <div class="stat"><span>地区</span><b>${(payload.regions || []).length}</b></div>
         </div>
-        <p class="note">只统计打开赛马页面，刷新一次算一次。游戏里的状态轮询不算。这台电脑自己打开时，IP 是 127.0.0.1，地区是本机。公网 IP 会解析到国家、省和城市。</p>
+        <p class="note">只统计打开赛马页面，刷新一次算一次。游戏里的状态轮询不算。这台电脑自己打开时，IP 是 127.0.0.1，地区是本机。公网 IP 地区在后台解析，暂时显示为“未知”的记录可稍后刷新查看。</p>
         <p class="note">地区：${regions}</p>
         <p class="note">设备：${devices}</p>
         <div class="panel"><table>
@@ -832,12 +836,21 @@
             <td><button type="button" class="ghost" data-day="${esc(item.date)}">查看</button></td>
           </tr>`).join("")}</tbody>
         </table></div>
+        <p class="note">
+          明细共 ${payload.ips} 条 · 第 ${payload.page} / ${payload.pages} 页
+          <button class="ghost" data-page="${payload.page - 1}" ${payload.page <= 1 ? "disabled" : ""}>上一页</button>
+          <button class="ghost" data-page="${payload.page + 1}" ${payload.page >= payload.pages ? "disabled" : ""}>下一页</button>
+          <button class="ghost" data-page="${payload.page}">刷新</button>
+        </p>
         <div class="panel"><table>
           <thead><tr><th>IP</th><th>地区</th><th>设备</th><th>次数</th><th>首次</th><th>最后</th></tr></thead>
           <tbody>${rows.map((row) => `<tr>
             <td>${esc(row.ip)}</td><td>${esc(row.region)}</td><td>${esc(row.device)}</td><td>${row.count}</td><td>${when(row.first)}</td><td>${when(row.last)}</td>
           </tr>`).join("") || `<tr><td colspan="6">这一天还没有访问</td></tr>`}</tbody>
         </table></div>`;
+      root.querySelectorAll("[data-page]").forEach((button) => {
+        button.onclick = () => paintVisits(root, payload.date, Number(button.dataset.page));
+      });
       root.querySelectorAll("[data-day]").forEach((button) => {
         button.addEventListener("click", () => paintVisits(root, button.dataset.day));
       });
