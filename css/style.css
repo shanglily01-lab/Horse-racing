@@ -1133,11 +1133,23 @@ h1 {
 .recent p span.hit {color:#68e2b5}
 @media(min-width:900px) {
   .cabinet {display:grid;grid-template-columns:1.16fr 1fr;column-gap:24px;align-items:start}
+  .stage,.play {align-self:stretch;display:flex;flex-direction:column}
+  .stage .track {flex:none;width:100%}
+  .stage .win-banner {flex:1 0 44px;display:flex;align-items:center}
+  .stage .win-banner:empty {display:none}
+  .stage .ticker {flex:none}
+  .play .slip {flex:1 0 auto;display:flex;flex-direction:column}
+  .slip .hint {flex:1 0 auto}
   .auth-bar,.top,.callout,.recent,#network {grid-column:1/-1}
   .cabinet > .ad {grid-column:1/-1;width:100%;margin-top:16px}
   .cabinet > .ad-main {order:1}
   .cabinet > .recent {order:2}
   .cabinet > .ad-foot {order:3}
+}
+@media(min-width:900px) and (max-width:1179px) {
+  .board-head,.slip .bar {padding-block:clamp(6px,3vw - 21px,14px)}
+  .board td {height:clamp(46px,5vw,59px)}
+  .slip .hint {padding-block:7px;font-size:12px}
 }
 @media(max-width:899px){
   .cabinet {width:min(96%,560px);padding-top:10px}
