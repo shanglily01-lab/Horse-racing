@@ -1076,7 +1076,7 @@ def log_coins(user_name, kind, delta, balance, note=""):
         conn.commit()
 
 
-def coin_log(user_name, limit=500):
+def coin_log(user_name, limit=500, before=None):
     user_name = str(user_name or "").strip().lower()
     if not user_name:
         return []
@@ -1089,13 +1089,13 @@ def coin_log(user_name, limit=500):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT kind, delta, balance, note, created
+                SELECT kind, delta, balance, note, created, id
                 FROM coin_ledger
-                WHERE user_name=%s
+                WHERE user_name=%s AND id<%s
                 ORDER BY id DESC
                 LIMIT %s
                 """,
-                (user_name, limit),
+                (user_name, before or 2**63-1, limit),
             )
             rows = [
                 {
@@ -1104,6 +1104,7 @@ def coin_log(user_name, limit=500):
                     "balance": int(row[2]),
                     "note": row[3] or "",
                     "time": int(row[4]),
+                    "id": row[5],
                 }
                 for row in cur.fetchall()
             ]

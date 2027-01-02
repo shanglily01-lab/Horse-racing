@@ -4,7 +4,7 @@ const TEXT = {
     eyebrow: "JP / QUINELLA", title: "HORSE RACING", login: "LOGIN", register: "REGISTER",
     name: "NAME", password: "PASSWORD", noAccount: "If you don't have an account",
     haveAccount: "Already have an account", cancel: "CANCEL", save: "SAVE",
-    clear: "CLEAR", next: "NEXT", claim: "Claim 500", coins: "COINS:",
+    clear: "CLEAR ALL", next: "NEXT", claim: "Claim 500", coins: "COINS:",
     nickname: "NICKNAME", avatar: "AVATAR", email: "EMAIL", mailCode: "CODE", sendCode: "SEND CODE", bindMail: "BIND", stake: "BET SIZE",
     changePassword: "CHANGE PASSWORD", currentPassword: "CURRENT PASSWORD", newPassword: "NEW PASSWORD", confirmPassword: "CONFIRM",
     remember: "Remember username",
@@ -20,7 +20,7 @@ const TEXT = {
     registerReward: "Register to bet. New accounts get 500 coins.",
     loginToBet: "Log in to bet.",
     winnerLine: "Winner {code} at {odds}x",
-    settleLine: "Bet {bet}, won {won}, this race {net}",
+    settleLine: "Stake {bet} · Return {won} · Net {net}",
     noBetRound: "No bet this race",
     wonAmount: "Won {n}",
     secLeft: "SEC",
@@ -70,7 +70,7 @@ const TEXT = {
     eyebrow: "JP / 连赢", title: "赛马", login: "登录", register: "注册",
     name: "名字", password: "密码", noAccount: "如果没有账号",
     haveAccount: "已有账号", cancel: "取消", save: "保存",
-    clear: "撤回", next: "下一场", claim: "领取 500", coins: "金币:",
+    clear: "全部撤回", next: "下一场", claim: "领取 500", coins: "金币:",
     nickname: "昵称", avatar: "头像", email: "邮箱", mailCode: "验证码", sendCode: "发送验证码", bindMail: "绑定", stake: "单次下注",
     changePassword: "修改密码", currentPassword: "当前密码", newPassword: "新密码", confirmPassword: "再输入一次",
     remember: "记住用户名",
@@ -85,8 +85,8 @@ const TEXT = {
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
     registerReward: "注册后可下注，新账号送 500 金币。",
     loginToBet: "登录后才能下注。",
-    winnerLine: "中奖 {code}，{odds} 倍",
-    settleLine: "下注 {bet}，赢得 {won}，本场 {net}",
+    winnerLine: "赛果 {code} · {odds} 倍",
+    settleLine: "投入 {bet} · 返还 {won} · 净额 {net}",
     noBetRound: "本场没有下注",
     wonAmount: "赢得 {n}",
     secLeft: "秒",
@@ -134,6 +134,9 @@ const TEXT = {
   },
 };
 const MESSAGES = {
+  "Daily stake limit reached": "已达到今日投入上限",
+  "Play is paused": "暂停期间无法下注",
+  "Stake changed": "下注记录已更新，请核对后再操作",
   "Use 3 to 16 letters or numbers": "请用 3 到 16 位字母或数字",
   "Use 4 to 32 characters": "密码请用 4 到 32 位",
   "That name is taken": "这个名字已被占用",
@@ -178,7 +181,7 @@ const MESSAGES = {
   "Checked in! +100 coins": "签到成功，+100 金币",
   "Try again": "请再试一次",
 };
-let lang = localStorage.getItem("horse-lang") === "zh" ? "zh" : "en";
+let lang = (localStorage.getItem("horse-lang") || navigator.language.split("-")[0]) === "zh" ? "zh" : "en";
 let soundOn = localStorage.getItem("horse-sound") !== "off";
 
 function t(key) {
@@ -284,7 +287,7 @@ function clearCoinHits() {
 function playCoinHit() {
   if (!soundOn) return;
   const audio = new Audio(coinHit.src);
-  audio.volume = 0.9;
+  audio.volume = 0.9 * playerUI.volume();
   audio.playbackRate = 0.92 + Math.random() * 0.16;
   audio.play().catch(() => {});
 }
@@ -322,6 +325,8 @@ function keepToken(token) {
   if (!value) {
     authGen++;
     document.querySelector("#ledger").close();
+    document.querySelector("#ledger-body").replaceChildren();
+    document.querySelector("#player-panel").close();
     document.querySelector("#feedback").close();
     document.querySelector("#feedback-text").value = "";
     localStorage.removeItem("horse-token");
@@ -432,20 +437,25 @@ document.querySelector("#feedback-form").addEventListener("submit", event => {
   if (!feedbackSend.disabled) loadFeedback("submit");
 });
 
-async function openLedger() {
+async function openLedger(before) {
   const dialog = document.querySelector("#ledger");
   const box = document.querySelector("#ledger-body");
   const zh = lang === "zh";
   const token = clientToken();
-  document.querySelector("#ledger-title").textContent = zh ? "最近 100 笔金币流水" : "Last 100 transactions";
-  box.textContent = zh ? "正在同步…" : "Syncing…";
-  dialog.showModal();
-  const data = await authPost("/api/ledger", {token});
-  if (!dialog.open || clientToken() !== token) return;
+  document.querySelector("#ledger-title").textContent = zh ? "金币流水" : "Coin history";
+  const page = String((Number(box.dataset.page) || 0) + 1);
+  box.dataset.page = page;
+  if (!before) {
+    box.textContent = zh ? "正在同步…" : "Syncing…";
+    dialog.showModal();
+  }
+  const data = await authPost("/api/ledger", {token, before});
+  if (!dialog.open || clientToken() !== token || box.dataset.page !== page) return;
   if (!data.ok) { box.textContent = say(data.message || "Try again"); return; }
   const names = {bet:"下注", refund:"退注", win:"派彩", start:"注册", checkin:"签到", invite:"邀请",
     admin:"调整",deposit:"充值",withdraw:"提现",payout_refund:"退回",refill:"补币"};
-  box.innerHTML = data.rows.map(row => {
+  if (!before) box.textContent = "";
+  const entries = data.rows.map(row => {
     const kind = row.kind === "feedback" ? (zh ? "意见采纳奖励" : "Feedback reward")
       : zh ? names[row.kind] || row.kind : row.kind;
     const stamp = new Date(row.time * 1000).toLocaleString(zh ? "zh-CN" : "en-GB");
@@ -453,6 +463,14 @@ async function openLedger() {
       <small>${stamp}</small></div><div>${signedCoins(row.delta)}
       <small>${zh ? "余额" : "Balance"} ${row.balance}</small></div></div>`;
   }).join("") || (zh ? "暂无记录" : "No transactions");
+  box.insertAdjacentHTML("beforeend", entries);
+  if (data.more) {
+    const more = document.createElement("button");
+    more.className = "auth-ghost";
+    more.textContent = zh ? "加载更早记录" : "Load older records";
+    more.onclick = () => { more.remove(); openLedger(data.rows.at(-1).id); };
+    box.append(more);
+  }
 }
 
 function paintGuideButton() {
@@ -535,6 +553,7 @@ async function post(url, body) {
 function apply(next) {
   deadline = performance.now() + next.remain * 1000;
   const previous = state;
+  if (previous && (previous.round !== next.round || previous.phase !== next.phase)) note = "";
   next.recent = (next.recent || []).map(row => ({ ...row, id: `${next.table}-${row.round}` }));
   state = next;
   if (!rulesMask.hidden && previous?.round !== state.round) paintRules();
@@ -628,7 +647,7 @@ function showFinish() {
     return;
   }
   const mine = myWinAmount();
-  finishEl.textContent = clientToken() ? fill("wonAmount", mine) : `${state.winner.code} · ${state.winner.odds}`;
+  finishEl.textContent = clientToken() && betSum(seat().bets) ? (lang === "zh" ? "净额 " : "Net ") + signedCoins(mine - betSum(seat().bets)) : `${state.winner.code} · ${state.winner.odds}`;
   if (finishEl.dataset.round !== String(state.round)) {
     finishEl.dataset.round = String(state.round);
     finishEl.classList.remove("flash");
@@ -853,6 +872,7 @@ function holdFinish() {
   showFinish();
   renderRecent();
   paintBanner();
+  playerUI.render();
   gallop.pause();
 }
 
@@ -1018,21 +1038,22 @@ function settleCopy() {
   if (!clientToken()) return [head, guestBetHint()];
   const { bet, won } = raceScore(state);
   if (bet <= 0) return [head, t("noBetRound")];
+  const picks = Object.keys(seat().bets);
+  const detail = picks.slice(0,2).join(" / ") + (picks.length>2 ? " …" : "");
   const line = t("settleLine")
     .replace("{bet}", bet)
     .replace("{won}", won)
     .replace("{net}", signedCoins(won - bet));
-  return [head, line];
+  return [head + (lang === "zh" ? "　已选 " : " · Picks ") + detail, line];
 }
 
 function setCallout() {
   if (state.phase === "bet" || pastFinish()) {
-    const guest = !clientToken();
     const text = betCallout();
     const mode = `bet:${text}`;
     if (calloutEl.dataset.mode === mode) return;
     calloutEl.dataset.mode = mode;
-    calloutEl.className = guest ? "callout" : "callout blink";
+    calloutEl.className = "callout";
     calloutEl.textContent = text;
     return;
   }
@@ -1059,13 +1080,14 @@ function render() {
 
   paintBoard();
   paintBanner();
+  playerUI.render();
 
   noteEl.textContent = say(note);
   paintCoins(clientToken() ? seat().medals : 0);
   paintHints();
   renderRecent();
 
-  document.querySelector("#refund").hidden = phase !== "bet";
+  document.querySelector("#refund").hidden = state.phase !== "bet" || !seat().last;
   document.querySelector("#menu-balance").textContent = seat().medals;
   document.querySelector("#total-stake").textContent = betSum(seat().bets);
   document.querySelector("#refill").hidden = true;
@@ -1453,6 +1475,7 @@ function showUser(next) {
   if (state) {
     if (!name) state.recent = [];
     paintBanner();
+    playerUI.render();
     renderRecent();
   }
   paintStake();
@@ -1921,14 +1944,19 @@ function paintRules() {
     return;
   }
   const total = state.ticketTotal;
-  const rows = (state?.tickets || []).map(([odds, count]) => [odds, count, (count * 100 / total).toFixed(2) + "%"]).map((row) => `<tr><td>${row[0]}</td><td class="num">${row[1]}</td><td class="num">${row[2]}</td></tr>`).join("");
+  const weights = new Map(state.tickets);
+  const rows = state.board.map(({code, odds}) => {
+    const count = weights.get(odds);
+    return `<tr><td>${code}</td><td>${odds}</td><td class="num">${count}</td><td class="num">${(count * 100 / total).toFixed(2)}%</td></tr>`;
+  }).join("");
   document.querySelector("#rules-body").innerHTML = `
     <p class="rule-version">#${state?.round || "—"} · ${lang === "zh" ? "本场概率已锁定，零概率格不可选。滚动公告包含系统模拟玩家的赛果和你自己的中奖记录。" : "Odds locked for this race. Zero-chance cells are disabled. The ticker includes results from simulated players and your own wins."}</p>
     <p>${t("rulesPlay")}</p>
     <p>${t("rulesDraw").replace("{total}", total)}</p>
+    <p>${lang === "zh" ? "比赛动画展示抽取结果，马匹速度不影响结果。" : "The animation illustrates the draw. Horse speed does not affect the result."}</p>
     <p>${t("rulesPay").replace("{cap}", cellCap())}</p>
     <table>
-      <thead><tr><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>
+      <thead><tr><th>${t("horses")}</th><th>${t("rulesHeadOdds")}</th><th>${t("rulesHeadTickets")}</th><th>${t("rulesHeadChance")}</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
 }
@@ -2039,6 +2067,7 @@ authForm.addEventListener("submit", async (event) => {
 });
 
 function applyLang() {
+  playerUI.labels();
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.querySelector("#menu-feedback span").textContent = lang === "zh" ? "意见箱" : "FEEDBACK";
   document.querySelector("#menu-ledger").textContent = lang === "zh" ? "金币流水" : "COIN HISTORY";
@@ -2089,6 +2118,7 @@ function applySound() {
   button.setAttribute("aria-checked", soundOn ? "true" : "false");
   if (!soundOn) {
     gallop.pause();
+    [betDing,...betDings].forEach(audio => audio.pause());
     stopWinSounds();
     clearCoinHits();
     stopWarn();

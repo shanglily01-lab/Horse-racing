@@ -1,0 +1,84 @@
+#race-tools, .tabs, .score header, .pick, #results-open {
+  display:flex;align-items:center;gap:6px;
+}
+#race-tools {margin-top:7px;min-width:0}
+#race-tools button, #player-panel button:not(.auth-solid), #player-panel a, #break-note {
+  color:var(--paper);background:#24252b;border:1px solid #ffffff20;border-radius:8px;
+  font:600 13px/1.35 system-ui,sans-serif;box-shadow:none;padding:8px 10px;
+  letter-spacing:0;text-decoration:none;white-space:nowrap;cursor:pointer;
+}
+#race-tools button:hover,#player-panel button:hover {border-color:#ffc966}
+#results-open {flex:1;min-width:0;overflow:hidden}
+#results-open strong,#player-panel b:not(.bib),#race-tools #practice {color:var(--gold)}
+#results-open strong {margin-right:2px}
+#results-open span {font-variant-numeric:tabular-nums}
+.bib {
+  display:inline-grid;place-items:center;flex:none;width:20px;height:20px;
+  border-radius:5px;color:#121215;font:bold 14px/1 system-ui;background:#fffcf4;
+}
+.bib-2 {background:#ff8cbd}
+.bib-3 {background:#ff7364}
+.bib-4 {background:#76acff}
+.bib-5 {background:#ffda51}
+.bib-6 {background:#63da94}
+.pick {display:inline-flex;gap:3px;margin-right:5px}
+#player-panel {width:min(470px,94vw);max-height:88dvh;overflow:auto;padding:19px;color:var(--paper);font:14px/1.6 system-ui}
+#player-panel::backdrop {background:#030508c9}
+#player-panel>form {float:right}
+#player-panel h2 {font-size:18px;letter-spacing:0;line-height:36px;text-align:left}
+#player-panel p {margin:10px 0;color:#dfd9ce}
+#player-panel label {display:grid;gap:5px;margin:12px 0;font:14px/1.5 system-ui;letter-spacing:0}
+#player-panel :is(input,select) {width:100%;background:#14151a;color:white;border:1px solid #ffffff38;border-radius:7px;accent-color:#ffcc67;padding:9px;font-size:16px}
+#player-panel input[type=range] {padding:0}
+#player-panel :is(video,img) {width:100%;border-radius:9px;margin-top:10px}
+#player-panel .tabs {flex-wrap:wrap;margin:12px 0}
+#player-panel [aria-pressed=true] {color:#ffda8c;border-color:#ffda8c}
+.score,.today {margin:9px 0;padding:10px;border-radius:9px;background:#101116}
+.score header {flex-wrap:wrap;margin-bottom:6px;font-size:13px}
+.score header button {margin-left:auto}
+.callout.result {background:#25221d;border:1px solid #dbb25a70;border-radius:9px;padding:8px 12px}
+#break-note {grid-column:1/-1;white-space:normal}
+#refund svg {display:none}
+#undo,#refund {padding:8px;font-size:13px}
+@media(max-width:899px){
+  .bar-tools :is(.tg-btn,#guide-btn,#rules-btn) {display:none}
+  #user-name {max-width:clamp(52px,22vw,140px);overflow:hidden;text-overflow:ellipsis}
+  #checkin-quick {display:none}
+  .slip .bar {position:sticky;bottom:0;z-index:3;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+}
+@media(max-width:560px){
+  .auth-bar {padding-bottom:5px;margin-bottom:6px}
+  .eyebrow {display:none}
+  .callout {margin:3px 0 6px}
+  .callout.result {padding:4px 7px}
+  #race-tools {margin-top:5px;gap:4px}
+  #race-tools button {font-size:12px;padding:6px 7px;height:34px;gap:4px}
+  #race-tools .bib {width:17px;height:18px;font-size:12px}
+  .board-head {padding:7px 10px}
+  .board td {height:44px}
+  .slip .hint {display:none}
+  .slip .bar {padding-inline:7px}
+  #undo,#refund {font-size:12px;padding:8px 6px}
+  .coins>span {display:none}
+  .bar .side {gap:5px}
+  .stage .win-banner {margin-top:5px}
+}
+@media(max-width:375px){
+  #race-tools #practice {display:none}
+  #avatar {padding-inline:4px}
+}
+
+#intro {grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:6px 0}
+#intro button {background:#292621;border:1px solid #d2a35455;box-shadow:none;border-radius:8px;padding:8px;color:#ffda8c;font:600 13px system-ui}
+#intro-start {flex:1}
+#intro #intro-skip {background:none;border-color:transparent;color:#e1dace}
+#refund {background:#28282d;color:#dedbd7;border-color:#ffffff30}
+#undo {background:#40321e;color:#ffda8c;border-color:#efb65590}
+@media(max-width:899px) {
+  .play .slip {overflow:clip}
+  .slip .note {overflow-wrap:anywhere}
+}
+@media(max-width:560px){
+  #intro:not([hidden])~.stage #practice {display:none}
+  .callout.result span:last-child {font-size:12px}
+}

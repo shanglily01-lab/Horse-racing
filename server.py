@@ -109,6 +109,10 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json({"ok": False, "message": "文件太大"})
                 return
         body = self._body()
+        if path == "/api/results":
+            room, key = self._player(body)
+            self._json(slips.results(room.id, key, body.get("count")))
+            return
         if path in ("/api/bet", "/api/refund", "/api/close", "/api/next", "/api/refill"):
             kicked = self._kicked_payload(body)
             if kicked:
@@ -129,7 +133,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/api/pay/notify":
             self._pay_notify(body)
             return
-        elif path in ("/api/register", "/api/login", "/api/logout", "/api/me", "/api/feedback", "/api/ledger", "/api/profile", "/api/cash", "/api/checkin", "/api/recover"):
+        elif path in ("/api/register", "/api/login", "/api/logout", "/api/me", "/api/feedback", "/api/ledger", "/api/limits", "/api/profile", "/api/cash", "/api/checkin", "/api/recover"):
             self._json(self._account(path, body))
             return
         elif path == "/api/ad/stat":
@@ -206,16 +210,21 @@ class Handler(SimpleHTTPRequestHandler):
             return {"ok": True, "message": "", "name": "", "token": "", "profile": None}
         elif path == "/api/feedback":
             return feedback.player_request(self._token(body), body)
-        elif path == "/api/ledger":
+        elif path in ("/api/limits", "/api/ledger"):
             key = accounts.owner(body.get("token"))
             if not key:
                 return {"ok": False, "message": "Log in to get coins"}
-            rows = db.coin_log(key, 100)
+            if path == "/api/limits":
+                return journal.set_limits(key, body.get("daily"), body.get("minutes"))
+            before = body.get("before")
+            if before is not None and (type(before) is not int or not 0 < before < 2**63):
+                return {"ok": False, "message": "Invalid cursor"}
+            rows = db.coin_log(key, 101, before)
             for row in rows:
                 note = row.pop("note")
                 if row["kind"] in ("bet", "refund", "win") and note.startswith("第"):
                     row["race"] = note[1:].split("场")[0]
-            return {"ok": True, "rows": rows}
+            return {"ok": True, "rows": rows[:100], "more": len(rows) > 100}
         elif path == "/api/profile":
             return self._profile(body)
         elif path == "/api/cash":

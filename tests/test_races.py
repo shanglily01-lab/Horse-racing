@@ -45,6 +45,38 @@ class RaceTests(unittest.TestCase):
         with db.connect() as conn:
             return conn._raw.execute(query).fetchall()
 
+    def test_undo_and_history(self):
+        self.assertFalse(self.bet())
+        self.assertFalse(self.bet("second", 20))
+        seat = slips.apply(self.table.state(), "tester")["seats"][0]
+        undo = dict(round=self.race, last=seat["last"])
+        self.assertFalse(slips.change("tester", undo, self.table, True))
+        self.assertTrue(slips.change("tester", undo, self.table, True))
+        self.assertEqual(db.coins_of("tester"), 450)
+        self.assertFalse(slips.results(1, "tester", 10)["rows"])
+        journal.close(self.race, self.code, 3)
+        self.assertFalse(slips.results(1, "tester", 10)["rows"])
+        journal.settle(self.race)
+        result = slips.results(1, "tester", 10)
+        self.assertEqual(result["rows"][0]["bets"], {self.code: 50})
+        self.assertEqual(result["usage"]["net"], 100)
+        self.assertEqual(slips.results(1, "guest:abc", 10)["rows"][0]["bet"], 0)
+        self.assertFalse(slips.results(2, "tester", 10)["rows"])
+        first = db.coin_log("tester", 1)[0]
+        self.assertLess(db.coin_log("tester", 1, first["id"])[0]["id"], first["id"])
+
+    def test_daily_and_pause(self):
+        self.assertTrue(journal.set_limits("tester", 50, 0)["ok"])
+        self.assertFalse(self.bet())
+        self.assertTrue(self.bet("two"))
+        self.assertFalse(journal.refund(self.race, "tester"))
+        self.assertFalse(self.bet("three"))
+        journal.set_limits("tester", 0, 15)
+        self.assertGreater(journal.set_limits("tester", 0, 0)["remaining"], 0)
+        self.assertFalse(journal.refund(self.race, "tester"))
+        self.assertTrue(self.bet("four"))
+        self.assertEqual(db.coins_of("tester"), 500)
+
     def test_payout_once(self):
         self.assertFalse(self.bet())
         self.assertFalse(self.bet())

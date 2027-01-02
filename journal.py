@@ -1,5 +1,6 @@
 """Durable race journal. All real-player mutations use one SQLite transaction."""
 import json
+import datetime
 import threading
 import time
 from contextlib import contextmanager
@@ -38,6 +39,10 @@ def initialize(telegram_enabled=False):
         sql("CREATE INDEX IF NOT EXISTS stakes_by_race ON stakes(race,player,status)")
         sql("CREATE INDEX IF NOT EXISTS stakes_open ON stakes(player) WHERE status='open'")
         sql("CREATE INDEX IF NOT EXISTS unfinished ON races(status)")
+        sql("CREATE INDEX IF NOT EXISTS room_results ON races(room,id) WHERE status='settled'")
+        sql("CREATE INDEX IF NOT EXISTS daily_stakes ON stakes(player,created) WHERE status!='refunded'")
+        sql("""CREATE TABLE IF NOT EXISTS play_limits(
+            player TEXT PRIMARY KEY, daily INTEGER DEFAULT 0, pause_until INTEGER DEFAULT 0)""")
         if not sql("SELECT 1 FROM races LIMIT 1").fetchone():
             last = sql("SELECT MAX(round_no) FROM bet_history").fetchone()[0] or 0
             sql("INSERT INTO races(id,room,status) VALUES(?,0,'legacy')", (last,))
@@ -73,6 +78,31 @@ def change_coins(sql, player, delta, kind, note):
            VALUES(?,?,?,?,?,?)""", (player, kind, delta, balance, note, int(time.time())))
 
 
+def usage(sql, player):
+    daily, until = sql("SELECT daily,pause_until FROM play_limits WHERE player=?",
+                       (player,)).fetchone() or (0, 0)
+    now = datetime.datetime.now()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    spent, net = sql("""SELECT COALESCE(SUM(amount),0),
+        COALESCE(SUM(CASE WHEN status='settled' THEN payout-amount ELSE 0 END),0)
+        FROM stakes WHERE player=? AND created>=? AND status!='refunded'""",
+        (player, int(start.timestamp()))).fetchone()
+    return dict(daily=daily, remaining=max(0, until-int(now.timestamp())),
+                spent=spent, net=net, day=start.date().isoformat())
+
+
+def set_limits(player, daily, minutes):
+    if (type(daily) is not int or not 0 <= daily <= 100000000 or
+            type(minutes) is not int or minutes not in (0, 15, 60, 1440)):
+        return {"ok": False, "message": "Invalid limit"}
+    until = int(time.time()) + minutes * 60 if minutes else 0
+    with transaction() as sql:
+        sql("""INSERT INTO play_limits(player,daily,pause_until) VALUES(?,?,?)
+               ON CONFLICT(player) DO UPDATE SET daily=excluded.daily,
+               pause_until=MAX(play_limits.pause_until,excluded.pause_until)""", (player, daily, until))
+        return dict(ok=True, **usage(sql, player))
+
+
 def place(race, player, request, code, amount, odds, cap):
     with transaction() as sql:
         prev = sql("SELECT race,code,amount FROM stakes WHERE player=? AND request=?",
@@ -84,6 +114,11 @@ def place(race, player, request, code, amount, odds, cap):
         row = sql("SELECT coins FROM account WHERE name_key=? AND blocked=0 AND is_bot=0", (player,)).fetchone()
         if not row or row[0] < amount:
             return "Not enough coins"
+        limits = usage(sql, player)
+        if limits["remaining"]:
+            return "Play is paused"
+        if limits["daily"] and limits["spent"] + amount > limits["daily"]:
+            return "Daily stake limit reached"
         existing = sql("""SELECT COALESCE(SUM(amount),0) FROM stakes
                           WHERE player=? AND race=? AND code=? AND status='open'""",
                        (player, race, code)).fetchone()[0]
@@ -105,11 +140,19 @@ def _refund(sql, race, player):
                WHERE race=? AND player=? AND status='open'""", (int(time.time()), race, player))
 
 
-def refund(race, player):
+def refund(race, player, last=None):
     with transaction() as sql:
         if not sql("SELECT 1 FROM races WHERE id=? AND status='open'", (race,)).fetchone():
             return "Betting is closed"
-        _refund(sql, race, player)
+        if last is None:
+            _refund(sql, race, player)
+        else:
+            row = sql("""SELECT id,amount,code FROM stakes WHERE race=? AND player=?
+                         AND status='open' ORDER BY id DESC LIMIT 1""", (race, player)).fetchone()
+            if not row or type(last) is not int or row[0] != last:
+                return "Stake changed"
+            sql("UPDATE stakes SET status='refunded',updated=? WHERE id=?", (int(time.time()), last))
+            change_coins(sql, player, row[1], "refund", f"第{race}场 撤销 {row[2]}")
     return ""
 
 
