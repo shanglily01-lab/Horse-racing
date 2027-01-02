@@ -15,12 +15,12 @@ const TEXT = {
     copy: "COPY", copied: "Copied", checkinText: "Check in once a day for 100 coins.",
     checkinDone: "CHECKED IN TODAY", checkinBtn: "CHECK IN", perTap: "COINS PER TAP",
     stakeHint: "Bet size: 1–300",
-    last10: "MY LAST 10 RACES", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "WON",
+    last10: "MY LAST 10 RACES", roundCol: "RACE", horses: "HORSES", odds: "ODDS", bet: "BET", won: "RETURN",
     oddsMark: "— ODDS", betMark: "— BET", place: "Place your bets",
     registerReward: "Register to bet. New accounts get 500 coins.",
     loginToBet: "Log in to bet.",
     winnerLine: "Winner {code} at {odds}x",
-    settleLine: "Stake {bet} · Return {won} · Net {net}",
+    settleLine: "Stake {bet} · Return {won}",
     noBetRound: "No bet this race",
     wonAmount: "Won {n}",
     secLeft: "SEC",
@@ -81,12 +81,12 @@ const TEXT = {
     copy: "复制", copied: "已复制", checkinText: "每天签到一次，领取 100 金币。",
     checkinDone: "今日已签到", checkinBtn: "签到", perTap: "每次金币",
     stakeHint: "单次下注设置：1～300",
-    last10: "近 10 场", roundCol: "场次", horses: "马号", odds: "赔率", bet: "下注", won: "赢得",
+    last10: "近 10 场", roundCol: "场次", horses: "马号", odds: "赔率", bet: "下注", won: "返还",
     oddsMark: "— 赔率", betMark: "— 下注", place: "请下注",
     registerReward: "注册后可下注，新账号送 500 金币。",
     loginToBet: "登录后才能下注。",
     winnerLine: "赛果 {code} · {odds} 倍",
-    settleLine: "投入 {bet} · 返还 {won} · 净额 {net}",
+    settleLine: "投入 {bet} · 返还 {won}",
     noBetRound: "本场没有下注",
     wonAmount: "赢得 {n}",
     secLeft: "秒",
@@ -646,8 +646,7 @@ function showFinish() {
     delete finishEl.dataset.round;
     return;
   }
-  const mine = myWinAmount();
-  finishEl.textContent = clientToken() && betSum(seat().bets) ? (lang === "zh" ? "净额 " : "Net ") + signedCoins(mine - betSum(seat().bets)) : `${state.winner.code} · ${state.winner.odds}`;
+  finishEl.textContent = `${state.winner.code} · ${state.winner.odds}×`;
   if (finishEl.dataset.round !== String(state.round)) {
     finishEl.dataset.round = String(state.round);
     finishEl.classList.remove("flash");
@@ -655,6 +654,7 @@ function showFinish() {
     finishEl.classList.add("flash");
   }
   finishEl.hidden = false;
+  const mine = myWinAmount();
   if (mine <= 0 || winRound === state.round) return;
   winRound = state.round;
   playWinFx(mine);
@@ -986,11 +986,11 @@ function renderRecent() {
   const rows = recent.map((row) => {
     const bet = row.bet || 0;
     const won = row.won || 0;
-    return `<p><span>${recentRound(row)}</span><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span><span>${signedCoins(won-bet)}</span></p>`;
+    return `<p><span>${recentRound(row)}</span><span>${row.code}</span><span>${row.odds}</span><span>${bet}</span><span class="${won > 0 ? "hit" : ""}">${won}</span></p>`;
   }).join("");
   box.innerHTML = `
     <span>${t("last10")}</span>
-    <p class="head"><span>${t("roundCol")}</span><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span><span>${lang === "zh" ? "净额" : "Net"}</span></p>
+    <p class="head"><span>${t("roundCol")}</span><span>${t("horses")}</span><span>${t("odds")}</span><span>${t("bet")}</span><span>${t("won")}</span></p>
     ${rows}`;
 }
 
@@ -1042,8 +1042,7 @@ function settleCopy() {
   const detail = picks.slice(0,2).join(" / ") + (picks.length>2 ? " …" : "");
   const line = t("settleLine")
     .replace("{bet}", bet)
-    .replace("{won}", won)
-    .replace("{net}", signedCoins(won - bet));
+    .replace("{won}", won);
   return [head + (lang === "zh" ? "　已选 " : " · Picks ") + detail, line];
 }
 

@@ -8,7 +8,6 @@ const playerUI = (() => {
   const badges = code => code.split("-").map(n => `<b class="bib bib-${n}">${n}</b>`).join("");
   const pairs = bets => Object.entries(bets).map(([code,n]) =>
     `<span class="pick">${badges(code)} × ${n}</span>`).join("");
-  const net = row => signedCoins(row.won-row.bet);
   function show(title, html) {
     generation++;
     $("panel-title").textContent = title;
@@ -46,7 +45,6 @@ const playerUI = (() => {
     return authPost("/api/results",{token:clientToken(),client:clientId(),count});
   }
   function strip() {
-    const mine = clientToken() && state.recent?.[0];
     const active = clientToken() && betSum(seat().bets);
     const link = $("results-open");
     if (active && state.phase !== "result") {
@@ -56,10 +54,9 @@ const playerUI = (() => {
       link.innerHTML = `<strong>${tr("已选","Picks")}</strong> ${pairs(preview)}
         ${keys.length>max ? "+"+(keys.length-max) : ""} ›`;
     } else {
-      const last = state.phase === "result" ? state.winner : rows[0];
+      const last = state.phase === "result" ? {...state.winner,round:state.round} : rows[0];
       link.innerHTML = `<strong>${tr("赛果","Results")}</strong> ${last ? badges(last.code) : ""}
-        ${mine ? `<span>#${mine.round} ${tr("净额","Net")} ${net(mine)}</span>` :
-        rows.slice(1,4).map(r=>`<span>${r.code}</span>`).join("")} ›`;
+        ${last ? `<span>#${last.round} · ${last.odds}×</span>` : ""} ›`;
     }
   }
   function render() {
@@ -94,7 +91,7 @@ const playerUI = (() => {
   }
   function summary(u) {
     return u ? `<p class="today">${tr("今日投入","Today’s stakes")} <b>${u.spent}${u.daily ? " / "+u.daily : ""}</b>
-      · ${tr("已结算净额","Settled net")} <b>${signedCoins(u.net)}</b><br>
+      · ${tr("已返还","Returned")} <b>${u.returned ?? "—"}</b><br>
       <small>${u.day} · ${tr("按服务器下注日统计","Server date placed")}</small></p>` : "";
   }
   async function history(count=10) {
@@ -109,8 +106,7 @@ const playerUI = (() => {
       (data.rows.map(row => `<article class="score">
         <header>#${row.round} ${badges(row.code)} <b>${row.odds}×</b> · ${row.chance.toFixed(2)}%
         <button data-replay="${row.code}">▷ ${tr("慢放","Replay")}</button></header>
-        ${row.bet ? `<div>${pairs(row.bets)}</div><p>${tr("投入","Stake")} ${row.bet} · ${tr("返还","Return")} ${row.won}
-        · <b>${tr("净额","Net")} ${net(row)}</b></p>` : ""}
+        ${row.bet ? `<div>${pairs(row.bets)}</div><p>${tr("投入","Stake")} ${row.bet} · ${tr("返还","Return")} ${row.won}</p>` : ""}
       </article>`).join("") || tr("暂无赛果","No results yet"));
     body.querySelectorAll("[data-count]").forEach(b => b.onclick = () => history(Number(b.dataset.count)));
     body.querySelectorAll("[data-replay]").forEach(b => b.onclick = () => replay(b.dataset.replay,count));
@@ -146,7 +142,7 @@ const playerUI = (() => {
       <p>${tr("仅作演示，不扣账户金币。","Demo only. No account coins spent.")}</p>
       <div class="tabs">${step===1 ? ["1-3","2-5","4-6"].map(c=>`<button data-demo="${c}">${badges(c)}</button>`).join("") :
       badges(demoCode)}</div>
-      ${step===3 ? `<img alt="1-3" src="assets/races/1-3-end.png"><p>${tr("投入 5 · 返还","Stake 5 · Return")} ${demoCode==="1-3"?15:0} · ${tr("净额","Net")} ${demoCode==="1-3"?"+10":"-5"}</p>` : ""}
+      ${step===3 ? `<img alt="1-3" src="assets/races/1-3-end.png"><p>${tr("投入 5 · 返还","Stake 5 · Return")} ${demoCode==="1-3"?15:0}</p>` : ""}
       <button id="demo-next">${step===2?tr("查看示例赛果","Show sample result"):tr("退出练习","Exit practice")}</button>`);
     body.querySelectorAll("[data-demo]").forEach(b => b.onclick = () => { demoCode = b.dataset.demo; practice(2); });
     $("demo-next").onclick = () => step===2 ? practice(3) : panel.close();

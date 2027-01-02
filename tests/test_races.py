@@ -60,6 +60,7 @@ class RaceTests(unittest.TestCase):
         result = slips.results(1, "tester", 10)
         self.assertEqual(result["rows"][0]["bets"], {self.code: 50})
         self.assertEqual(result["usage"]["net"], 100)
+        self.assertEqual(result["usage"]["returned"], 150)
         self.assertEqual(slips.results(1, "guest:abc", 10)["rows"][0]["bet"], 0)
         self.assertFalse(slips.results(2, "tester", 10)["rows"])
         first = db.coin_log("tester", 1)[0]

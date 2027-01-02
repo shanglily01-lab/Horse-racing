@@ -83,12 +83,13 @@ def usage(sql, player):
                        (player,)).fetchone() or (0, 0)
     now = datetime.datetime.now()
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    spent, net = sql("""SELECT COALESCE(SUM(amount),0),
-        COALESCE(SUM(CASE WHEN status='settled' THEN payout-amount ELSE 0 END),0)
+    spent, net, returned = sql("""SELECT COALESCE(SUM(amount),0),
+        COALESCE(SUM(CASE WHEN status='settled' THEN payout-amount ELSE 0 END),0),
+        COALESCE(SUM(CASE WHEN status='settled' THEN payout ELSE 0 END),0)
         FROM stakes WHERE player=? AND created>=? AND status!='refunded'""",
         (player, int(start.timestamp()))).fetchone()
     return dict(daily=daily, remaining=max(0, until-int(now.timestamp())),
-                spent=spent, net=net, day=start.date().isoformat())
+                spent=spent, net=net, returned=returned, day=start.date().isoformat())
 
 
 def set_limits(player, daily, minutes):

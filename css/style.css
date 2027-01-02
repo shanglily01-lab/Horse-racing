@@ -1128,7 +1128,7 @@ h1 {
 .sheet label,.sheet .sheet-note,.rule-version {color:#e0c99d}
 .recent {margin-top:18px;padding:16px;max-height:370px}
 .recent > span {text-align:left;font-size:14px;color:var(--gold)}
-.recent p {grid-template-columns:1.25fr 1.2fr repeat(4,1fr);align-items:center;border-bottom:1px solid #ffffff10;padding:7px 0;margin:0}
+.recent p {grid-template-columns:1.25fr 1.2fr repeat(3,1fr);align-items:center;border-bottom:1px solid #ffffff10;padding:7px 0;margin:0}
 .recent p span,.recent p.head span {color:#e2dbce;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .recent p span.hit {color:#68e2b5}
 @media(min-width:900px) {
