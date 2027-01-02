@@ -1,12 +1,11 @@
 """Daily visits to the game page. State polls are not visits."""
 
 import ipaddress
-import json
 import logging
-import queue
-import threading
+import mmap
+import struct
 import time
-import urllib.request
+from functools import lru_cache
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -16,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 VISITS = ROOT / "data" / "visits.json"
 GEO = ROOT / "data" / "geo.json"
 KEEP_DAYS = 30
-_lock = threading.Lock()
+GEO_DIR = ROOT / "geoip"
 
 
 def client_ip(handler):
@@ -66,7 +65,7 @@ def report(day="", page=None):
     start = (number - 1) * PAGE_SIZE
     rows, regions, devices = [], {}, {}
     for index, (ip, count, first, last, device, cached) in enumerate(records):
-        place = cached or _uncached(ip)
+        place = _region(ip, cached)
         name = device or "—"
         regions[place] = regions.get(place, 0) + count
         devices[name] = devices.get(name, 0) + count
@@ -82,85 +81,106 @@ def report(day="", page=None):
     }
 
 
-def _kind(ip):
+def _address(ip):
+    text = str(ip or "").strip()
+    if text.startswith("[") and "]" in text:  # [IPv6]:port
+        host, suffix = text[1:].split("]", 1)
+        if suffix and not (suffix.startswith(":") and suffix[1:].isdigit()):
+            return None
+        text = host
+    elif text.count(":") == 1 and text.rsplit(":", 1)[1].isdigit():
+        text = text.split(":", 1)[0]
     try:
-        addr = ipaddress.ip_address(str(ip or "").strip())
+        addr = ipaddress.ip_address(text)
     except ValueError:
+        return None
+    return getattr(addr, "ipv4_mapped", None) or addr
+
+
+def _kind(ip):
+    return _address_kind(_address(ip))
+
+
+def _address_kind(addr):
+    if addr is None or addr.is_unspecified or addr.is_multicast:
         return "bad"
     if addr.is_loopback:
         return "local"
-    if addr.is_private or addr.is_link_local or addr.is_reserved:
+    if not addr.is_global or addr.is_reserved:
         return "lan"
     return "public"
 
 
-_jobs = queue.Queue(maxsize=256)
-_pending = set()
-_retry = {}
-_worker = None
+@lru_cache(maxsize=2)
+def _database(version):
+    # Share read-only pages between requests; never seek a shared file handle.
+    try:
+        with (GEO_DIR / f"ip2region_v{version}.xdb").open("rb") as source:
+            data = mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
+        if len(data) >= 256 + 65536 * 8:
+            fmt, first, last, family, ptr = struct.unpack_from("<H6xIIHH", data)
+            if (fmt == 3 and family == version and ptr == 4
+                    and 256 + 65536 * 8 <= first <= last
+                    and last + (14 if version == 4 else 38) == len(data)):
+                return data
+        data.close()
+        logging.error("Invalid IPv%s region database", version)
+    except (OSError, ValueError):
+        logging.exception("Cannot open IPv%s region database", version)
+    return None
 
 
-def _resolve():
-    while True:
-        ip = _jobs.get()
-        success = False
-        try:
-            place = _lookup(ip)
-            if place:
-                db.cache_region(ip, place)
-                success = True
-        except Exception:
-            logging.exception("Could not update region cache")
-        finally:
-            with _lock:
-                _pending.discard(ip)
-                if not success:
-                    if len(_retry) >= 2048:
-                        _retry.pop(next(iter(_retry)))
-                    _retry[ip] = time.monotonic() + 600
-            _jobs.task_done()
-        time.sleep(1.5)
+def _lookup(addr):
+    data = _database(addr.version)
+    if data is None:
+        return "地区库不可用"
+    key = addr.packed
+    size = len(key)
+    stride = size * 2 + 6
+    # XDB v3 indexes the first 16 address bits. IPv4 endpoints are
+    # little-endian, IPv6 endpoints are stored in network order.
+    bucket = int.from_bytes(key[:2], "big")
+    low, high = struct.unpack_from("<II", data, 256 + bucket * 8)
+    if not low or high + stride > len(data):
+        return "未知"
+    while low <= high:
+        mid = low + (high - low) // (2 * stride) * stride
+        start = data[mid:mid + size]
+        end = data[mid + size:mid + 2 * size]
+        if size == 4:
+            start, end = start[::-1], end[::-1]
+        if key < start:
+            high = mid - stride
+        elif key > end:
+            low = mid + stride
+        else:
+            length, offset = struct.unpack_from("<HI", data, mid + size * 2)
+            fields = data[offset:offset + length].decode("utf8", errors="replace").split("|")
+            parts = (v.strip() for v in fields[:3])
+            return " ".join(dict.fromkeys(v for v in parts if v not in ("", "0", "Reserved", "未知"))) or "未知"
+    return "未知"
 
 
-def _schedule(ip):
-    global _worker
-    with _lock:
-        if ip in _pending or _retry.get(ip, 0) > time.monotonic() or _jobs.full():
-            return
-        _retry.pop(ip, None)
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=_resolve, daemon=True, name="visit-geo")
-            _worker.start()
-        _pending.add(ip)
-        _jobs.put_nowait(ip)
-
-
+@lru_cache(maxsize=32768)
 def _uncached(ip):
-    kind = _kind(ip)
+    addr = _address(ip)
+    kind = _address_kind(addr)
     if kind == "public":
-        _schedule(ip)
+        return _lookup(addr)
     return {"local": "本机", "lan": "局域网"}.get(kind, "未知")
+
+
+def _region(ip, cached):
+    saved = str(cached or "").strip()
+    return saved if saved.lower() not in ("", "未知", "unknown", "—", "0") else _uncached(ip)
 
 
 def fill_regions(rows):
     ips = {str(row.get("ip") or "").strip() for row in rows}
     cache = db.cached_regions(list(ips), GEO)
-    places = {ip: (cache.get(ip) or _uncached(ip)) if ip else "—" for ip in ips}
+    places = {ip: _region(ip, cache.get(ip)) if ip else "—" for ip in ips}
     for row in rows:
         row["region"] = places[str(row.get("ip") or "").strip()]
-
-
-def _lookup(ip):
-    url = f"http://ip-api.com/json/{ip}?lang=zh-CN&fields=status,country,regionName,city"
-    try:
-        with urllib.request.urlopen(url, timeout=2) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return ""
-    if payload.get("status") != "success":
-        return ""
-    parts = [payload.get("country") or "", payload.get("regionName") or "", payload.get("city") or ""]
-    return " ".join(part for part in parts if part)[:80]
 
 
 def _day_ok(value):

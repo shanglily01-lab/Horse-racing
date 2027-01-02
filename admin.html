@@ -826,7 +826,7 @@
           <div class="stat"><span>独立 IP</span><b>${payload.ips || 0}</b></div>
           <div class="stat"><span>地区</span><b>${(payload.regions || []).length}</b></div>
         </div>
-        <p class="note">只统计打开赛马页面，刷新一次算一次。游戏里的状态轮询不算。这台电脑自己打开时，IP 是 127.0.0.1，地区是本机。公网 IP 地区在后台解析，暂时显示为“未知”的记录可稍后刷新查看。</p>
+        <p class="note">只统计打开赛马页面，刷新一次算一次。游戏里的状态轮询不算。这台电脑自己打开时，IP 是 127.0.0.1，地区是本机。公网 IP 使用本地地区库查询，归属地仅供参考。未收录或无效的地址显示“未知”。</p>
         <p class="note">地区：${regions}</p>
         <p class="note">设备：${devices}</p>
         <div class="panel"><table>

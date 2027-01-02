@@ -48,16 +48,34 @@ class VisitTests(unittest.TestCase):
         self.assertEqual(a["rows"] + b["rows"], visits.report()["rows"])
         self.assertEqual(len(b["days"]), 14)
 
-    def test_geo_cache_miss_queued_once(self):
-        visits.GEO.write_text(json.dumps({"8.8.8.8": "已缓存"}))
-        visits.hit("8.8.8.8", "手机")
-        visits.hit("1.1.1.1", "电脑")
-        with patch.object(visits, "_worker") as worker, patch.object(visits, "_pending", set()),                 patch.object(visits, "_jobs", visits.queue.Queue()),                 patch.object(visits, "_lookup", side_effect=AssertionError):
-            worker.is_alive.return_value = True
+    def test_regions_resolve_immediately_and_preserve_existing_labels(self):
+        visits.GEO.write_text(json.dumps({"8.8.8.8": "已缓存", "223.5.5.5": "未知"}))
+        for ip in ("8.8.8.8", "223.5.5.5", "2400:3200::1", "::ffff:223.5.5.5"):
+            visits.hit(ip, "手机")
+        with patch("socket.create_connection", side_effect=AssertionError("unexpected network")):
             rows = visits.report()["rows"]
-            visits.fill_regions(rows)
-            self.assertEqual(visits._jobs.qsize(), 1)
-            self.assertEqual(visits._jobs.get_nowait(), "1.1.1.1")
-            self.assertEqual({r["region"] for r in rows}, {"已缓存", "未知"})
-            db.cache_region("1.1.1.1", "新地区")
-            self.assertEqual({r["region"] for r in visits.report()["rows"]}, {"已缓存", "新地区"})
+            places = {r["ip"]: r["region"] for r in rows}
+            self.assertEqual(places["8.8.8.8"], "已缓存")
+            self.assertIn("中国", places["223.5.5.5"])
+            self.assertIn("中国", places["2400:3200::1"])
+            self.assertEqual(places["::ffff:223.5.5.5"], places["223.5.5.5"])
+            users = [{"ip": ip} for ip in places]
+            visits.fill_regions(users)
+            self.assertEqual({u["ip"]: u["region"] for u in users}, places)
+
+    def test_geo_multiple_pages_without_queue_limit(self):
+        db.save_visits({"days": {self.today: {
+            f"223.5.{i // 256}.{i % 256}": {"count": 1, "last": i} for i in range(600)
+        }}})
+        page = visits.report(page=6)
+        self.assertEqual(page["ips"], 600)
+        self.assertEqual(len(page["rows"]), 100)
+        self.assertTrue(all("中国" in r["region"] for r in page["rows"]))
+        self.assertNotIn("未知", [r["name"] for r in page["regions"]])
+
+    def test_special_and_port_addresses(self):
+        rows = [{"ip": v} for v in ("::1", "::ffff:127.0.0.1", "192.168.9.9", "invalid",
+                                   "", "[2400:3200::1]:1234", "223.5.5.5:5555")]
+        visits.fill_regions(rows)
+        self.assertEqual([r["region"] for r in rows[:5]], ["本机", "本机", "局域网", "未知", "—"])
+        self.assertTrue(all("中国" in r["region"] for r in rows[5:]))

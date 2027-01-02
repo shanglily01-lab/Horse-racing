@@ -13,7 +13,7 @@ if (-not (Test-Path $tar)) {
     throw "找不到 tar.exe"
 }
 
-$entries = @("assets","css","js","deploy","index.html","admin.html","requirements.txt",
+$entries = @("assets","geoip","css","js","deploy","index.html","admin.html","requirements.txt",
     "accounts.py","ads.py","bots.py","db.py","engine.py","feedback.py","journal.py","mail.py","operations.py",
     "pay.py","promotions.py","rooms.py","server.py","slips.py","telegram.py","visits.py")
 $files = $entries | ForEach-Object { "$name/$_" }

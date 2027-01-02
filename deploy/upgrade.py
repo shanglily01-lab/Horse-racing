@@ -36,7 +36,7 @@ def stage_release(source, work):
         "db.py", "engine.py", "feedback.py", "journal.py", "mail.py", "operations.py",
         "pay.py", "promotions.py", "rooms.py", "server.py", "slips.py", "telegram.py", "visits.py",
     )]
-    for folder in ("css", "js", "assets"):
+    for folder in ("css", "js", "assets", "geoip"):
         files.extend(p.relative_to(source) for p in (source / folder).rglob("*") if p.is_file())
     for rel in files:
         src = source / rel
@@ -47,6 +47,9 @@ def stage_release(source, work):
         shutil.copyfile(src, dst)
         if rel.suffix == ".py":
             compile(dst.read_bytes(), str(rel), "exec")
+    for version in (4, 6):
+        path = stage / "geoip" / f"ip2region_v{version}.xdb"
+        require(path.is_file() and path.stat().st_size > 524544, "地区库缺失或过小 " + path.name)
     require((stage / "css/style.css").is_file() and (stage / "js/game.js").is_file()
             and len(list(stage.glob("assets/races/*.mp4"))) == 15, "代码或比赛视频不完整")
     return stage
